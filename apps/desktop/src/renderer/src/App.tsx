@@ -1,11 +1,21 @@
 import { useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import { workspaces, type WorkspaceId } from "./config/workspaces";
+import {
+  createSession,
+  getSessions,
+  renameSession,
+  deleteSession,
+  type Session,
+} from "./sessions/sessionStore";
 
 function App() {
   const [version, setVersion] = useState("Loading...");
   const [activeWorkspace, setActiveWorkspace] =
     useState<WorkspaceId>("general-ai");
+
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
 
   const currentWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspace,
@@ -16,14 +26,86 @@ function App() {
       .getAppVersion()
       .then(setVersion)
       .catch(() => setVersion("Unavailable"));
+
+    const savedSessions = getSessions();
+    setSessions(savedSessions);
+
+    if (savedSessions.length > 0) {
+      setActiveSessionId(savedSessions[0].id);
+      setActiveWorkspace(savedSessions[0].workspaceId);
+    }
   }, []);
+
+  const handleCreateSession = () => {
+    const newSession = createSession(activeWorkspace);
+
+    setSessions((previousSessions) => [newSession, ...previousSessions]);
+
+    setActiveSessionId(newSession.id);
+  };
+
+  const handleSelectSession = (sessionId: string) => {
+    const selectedSession = sessions.find(
+      (session) => session.id === sessionId,
+    );
+
+    if (!selectedSession) return;
+
+    setActiveSessionId(sessionId);
+    setActiveWorkspace(selectedSession.workspaceId);
+  };
+
+  const handleRenameSession = (sessionId: string, newTitle: string) => {
+    const updatedSessions = renameSession(sessionId, newTitle);
+    setSessions(updatedSessions);
+  };
+
+  const handleDeleteSession = (sessionId: string) => {
+    const session = sessions.find((item) => item.id === sessionId);
+
+    if (!session) return;
+
+    const confirmed = window.confirm(
+      `Are you sure you want to delete "${session.title}"?`,
+    );
+
+    if (!confirmed) return;
+
+    const updatedSessions = deleteSession(sessionId);
+
+    setSessions(updatedSessions);
+
+    if (activeSessionId === sessionId) {
+      const nextSession = updatedSessions.find(
+        (item) => item.workspaceId === activeWorkspace,
+      );
+
+      setActiveSessionId(nextSession?.id ?? null);
+    }
+  };
+
+  const handleWorkspaceChange = (workspaceId: WorkspaceId) => {
+    setActiveWorkspace(workspaceId);
+
+    const workspaceSession = sessions.find(
+      (session) => session.workspaceId === workspaceId,
+    );
+
+    setActiveSessionId(workspaceSession?.id ?? null);
+  };
 
   return (
     <main className="nexus-app">
       {/* LEFT SIDEBAR */}
       <Sidebar
         activeWorkspace={activeWorkspace}
-        onWorkspaceChange={setActiveWorkspace}
+        onWorkspaceChange={handleWorkspaceChange}
+        sessions={sessions}
+        activeSessionId={activeSessionId}
+        onCreateSession={handleCreateSession}
+        onSelectSession={handleSelectSession}
+        onRenameSession={handleRenameSession}
+        onDeleteSession={handleDeleteSession}
       />
 
       {/* MAIN CONTENT */}
@@ -110,9 +192,9 @@ function App() {
 
             <div className="composer">
               <div className="composer-placeholder">
-                {activeWorkspace === "general-ai"
-                  ? "Ask NEXUS anything, or describe what you want to build..."
-                  : `${currentWorkspace.name} workspace is being prepared...`}
+                {activeSessionId
+                  ? "Session ready. AI conversation will be available soon..."
+                  : "Create a new session to get started..."}
               </div>
 
               <div className="composer-footer">
@@ -160,13 +242,18 @@ function App() {
         </div>
 
         <div className="context-block">
-          <p className="context-label">PROJECT</p>
+          <p className="context-label">ACTIVE SESSION</p>
 
           <div className="context-card">
-            <div className="context-icon blue-bg">▱</div>
+            <div className="context-icon blue-bg">◷</div>
             <div>
-              <strong>No project open</strong>
-              <span>Nothing in this workspace yet</span>
+              <strong>
+                {sessions.find((session) => session.id === activeSessionId)
+                  ?.title ?? "No session selected"}
+              </strong>
+              <span>
+                {activeSessionId ? "Session active" : "Create a new session"}
+              </span>
             </div>
           </div>
         </div>
@@ -187,8 +274,8 @@ function App() {
           </div>
 
           <div className="system-row">
-            <span>Project access</span>
-            <span className="system-value">Not granted</span>
+            <span>Session storage</span>
+            <span className="system-value online">Local storage</span>
           </div>
         </div>
 
@@ -196,9 +283,9 @@ function App() {
           <div className="tip-icon">✦</div>
           <strong>Getting started</strong>
           <p>
-            {activeWorkspace === "general-ai"
-              ? "Connect a local AI model and open a project to unlock the full NEXUS development experience."
-              : `${currentWorkspace.description} This workspace foundation is ready for future development.`}
+            {activeSessionId
+              ? "Your session is ready. AI conversation capabilities will be added in a future milestone."
+              : "Create a new session to organize your AI workspace."}
           </p>
         </div>
       </aside>

@@ -1,16 +1,53 @@
-
 import type { WorkspaceId } from "../config/workspaces";
 import { workspaces } from "../config/workspaces";
-
+import type { Session } from "../sessions/sessionStore";
+import { useState } from "react";
 interface SidebarProps {
   activeWorkspace: WorkspaceId;
   onWorkspaceChange: (workspaceId: WorkspaceId) => void;
+  sessions: Session[];
+  activeSessionId: string | null;
+  onCreateSession: () => void;
+  onSelectSession: (sessionId: string) => void;
+  onDeleteSession: (sessionId: string) => void;
+  onRenameSession: (sessionId: string, newTitle: string) => void;
 }
 
 export default function Sidebar({
   activeWorkspace,
   onWorkspaceChange,
+  sessions,
+  activeSessionId,
+  onCreateSession,
+  onSelectSession,
+  onRenameSession,
+  onDeleteSession,
 }: SidebarProps) {
+  const workspaceSessions = sessions.filter(
+    (session) => session.workspaceId === activeWorkspace,
+  );
+  const [editingSessionId, setEditingSessionId] = useState<string | null>(null);
+  const [editingTitle, setEditingTitle] = useState("");
+  const startRename = (session: Session) => {
+    setEditingSessionId(session.id);
+    setEditingTitle(session.title);
+  };
+
+  const saveRename = (sessionId: string) => {
+    const title = editingTitle.trim();
+
+    if (!title) return;
+
+    onRenameSession(sessionId, title);
+    setEditingSessionId(null);
+    setEditingTitle("");
+  };
+
+  const cancelRename = () => {
+    setEditingSessionId(null);
+    setEditingTitle("");
+  };
+  
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -21,7 +58,7 @@ export default function Sidebar({
         </div>
       </div>
 
-      <button className="new-session" type="button">
+      <button className="new-session" type="button" onClick={onCreateSession}>
         <span>＋</span>
         New session
         <span className="shortcut">Ctrl K</span>
@@ -50,6 +87,87 @@ export default function Sidebar({
             );
           })}
         </nav>
+      </div>
+
+      <div className="sidebar-section sessions-section">
+        <p className="section-label">SESSION HISTORY</p>
+
+        <div className="session-list">
+          {workspaceSessions.length === 0 ? (
+            <div className="empty-sessions">
+              <p>No conversations yet</p>
+              <small>Create a new session to get started</small>
+            </div>
+          ) : (
+            workspaceSessions.map((session) => (
+              <div
+                key={session.id}
+                className={`session-row ${
+                  activeSessionId === session.id ? "active" : ""
+                }`}
+              >
+                {editingSessionId === session.id ? (
+                  <div className="session-rename-editor">
+                    <input
+                      autoFocus
+                      value={editingTitle}
+                      onChange={(event) => setEditingTitle(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Enter") saveRename(session.id);
+                        if (event.key === "Escape") cancelRename();
+                      }}
+                      aria-label="Session name"
+                    />
+
+                    <button
+                      type="button"
+                      onClick={() => saveRename(session.id)}
+                      title="Save"
+                    >
+                      ✓
+                    </button>
+
+                    <button type="button" onClick={cancelRename} title="Cancel">
+                      ×
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="session-item"
+                      onClick={() => onSelectSession(session.id)}
+                      title={session.title}
+                    >
+                      <span className="session-item-icon">◷</span>
+                      <span className="session-item-title">
+                        {session.title}
+                      </span>
+                    </button>
+
+                    <div className="session-actions">
+                      <button
+                        type="button"
+                        title="Rename session"
+                        onClick={() => startRename(session)}
+                      >
+                        ✎
+                      </button>
+
+                      <button
+                        type="button"
+                        title="Delete session"
+                        onClick={() => onDeleteSession(session.id)}
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))
+          )}
+        </div>
       </div>
 
       <div className="sidebar-section projects-section">
