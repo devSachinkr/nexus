@@ -1,15 +1,15 @@
-
 import { useEffect, useState } from "react";
-
-const workspaces = [
-  { icon: "✳", name: "General AI", active: true },
-  { icon: "⌘", name: "App Builder" },
-  { icon: "◇", name: "Design Studio" },
-  { icon: "▤", name: "Presentations" },
-];
+import Sidebar from "./components/Sidebar";
+import { workspaces, type WorkspaceId } from "./config/workspaces";
 
 function App() {
   const [version, setVersion] = useState("Loading...");
+  const [activeWorkspace, setActiveWorkspace] =
+    useState<WorkspaceId>("general-ai");
+
+  const currentWorkspace = workspaces.find(
+    (workspace) => workspace.id === activeWorkspace,
+  )!;
 
   useEffect(() => {
     window.nexus
@@ -21,61 +21,10 @@ function App() {
   return (
     <main className="nexus-app">
       {/* LEFT SIDEBAR */}
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-logo">N</div>
-          <div>
-            <h2>NEXUS</h2>
-            <span>AI DEVELOPMENT PLATFORM</span>
-          </div>
-        </div>
-
-        <button className="new-session">
-          <span>＋</span> New session
-          <span className="shortcut">Ctrl K</span>
-        </button>
-
-        <div className="sidebar-section">
-          <p className="section-label">WORKSPACES</p>
-
-          <nav className="workspace-nav">
-            {workspaces.map((workspace) => (
-              <div
-                key={workspace.name}
-                className={`nav-item ${workspace.active ? "active" : ""}`}
-              >
-                <span className="nav-icon">{workspace.icon}</span>
-                <span>{workspace.name}</span>
-                {workspace.active && <span className="active-indicator" />}
-              </div>
-            ))}
-          </nav>
-        </div>
-
-        <div className="sidebar-section projects-section">
-          <p className="section-label">PROJECTS</p>
-          <div className="empty-projects">
-            <span>▱</span>
-            <p>No projects opened</p>
-            <small>Open a folder to get started</small>
-          </div>
-        </div>
-
-        <div className="sidebar-bottom">
-          <div className="sidebar-link">
-            <span>⚙</span> Settings
-          </div>
-
-          <div className="profile">
-            <div className="profile-avatar">N</div>
-            <div className="profile-info">
-              <strong>Local Workspace</strong>
-              <span>Personal environment</span>
-            </div>
-            <span className="profile-menu">•••</span>
-          </div>
-        </div>
-      </aside>
+      <Sidebar
+        activeWorkspace={activeWorkspace}
+        onWorkspaceChange={setActiveWorkspace}
+      />
 
       {/* MAIN CONTENT */}
       <section className="main-area">
@@ -83,7 +32,7 @@ function App() {
           <div className="breadcrumb">
             <span>Workspace</span>
             <span className="breadcrumb-divider">/</span>
-            <strong>General AI</strong>
+            <strong>{currentWorkspace.name}</strong>
           </div>
 
           <div className="topbar-actions">
@@ -101,60 +50,69 @@ function App() {
               <div className="symbol-inner">N</div>
             </div>
 
-            <p className="welcome-eyebrow">
-              YOUR LOCAL AI DEVELOPMENT ENVIRONMENT
-            </p>
+            <p className="welcome-eyebrow">{currentWorkspace.eyebrow}</p>
 
-            <h1>
-              What will you <span>create today?</span>
-            </h1>
+            <h1>{currentWorkspace.title}</h1>
 
-            <p className="welcome-description">
-              Build applications, explore ideas, design interfaces
-              and bring your imagination to life with NEXUS.
-            </p>
+            <p className="welcome-description">{currentWorkspace.subtitle}</p>
 
-            <div className="suggestion-grid">
-              <div className="suggestion-card">
-                <span className="suggestion-icon purple">⌘</span>
-                <div>
-                  <strong>Build an application</strong>
-                  <p>Create full-stack projects with AI</p>
+            {activeWorkspace === "general-ai" ? (
+              <div className="suggestion-grid">
+                <div className="suggestion-card">
+                  <span className="suggestion-icon purple">⌘</span>
+                  <div>
+                    <strong>Build an application</strong>
+                    <p>Create full-stack projects with AI</p>
+                  </div>
+                  <span className="suggestion-arrow">↗</span>
                 </div>
-                <span className="suggestion-arrow">↗</span>
-              </div>
 
-              <div className="suggestion-card">
-                <span className="suggestion-icon cyan">◇</span>
-                <div>
-                  <strong>Design an interface</strong>
-                  <p>Explore ideas and create UI designs</p>
+                <div className="suggestion-card">
+                  <span className="suggestion-icon cyan">◇</span>
+                  <div>
+                    <strong>Design an interface</strong>
+                    <p>Explore ideas and create UI designs</p>
+                  </div>
+                  <span className="suggestion-arrow">↗</span>
                 </div>
-                <span className="suggestion-arrow">↗</span>
-              </div>
 
-              <div className="suggestion-card">
-                <span className="suggestion-icon blue">⌘</span>
-                <div>
-                  <strong>Work on a project</strong>
-                  <p>Continue an existing coding project</p>
+                <div className="suggestion-card">
+                  <span className="suggestion-icon blue">⌘</span>
+                  <div>
+                    <strong>Work on a project</strong>
+                    <p>Continue an existing coding project</p>
+                  </div>
+                  <span className="suggestion-arrow">↗</span>
                 </div>
-                <span className="suggestion-arrow">↗</span>
-              </div>
 
-              <div className="suggestion-card">
-                <span className="suggestion-icon orange">▤</span>
-                <div>
-                  <strong>Create a presentation</strong>
-                  <p>Turn your ideas into slides</p>
+                <div className="suggestion-card">
+                  <span className="suggestion-icon orange">▤</span>
+                  <div>
+                    <strong>Create a presentation</strong>
+                    <p>Turn your ideas into slides</p>
+                  </div>
+                  <span className="suggestion-arrow">↗</span>
                 </div>
-                <span className="suggestion-arrow">↗</span>
               </div>
-            </div>
+            ) : (
+              <div className="suggestion-grid">
+                <div className="suggestion-card">
+                  <span className="suggestion-icon purple">
+                    {currentWorkspace.icon}
+                  </span>
+                  <div>
+                    <strong>{currentWorkspace.name}</strong>
+                    <p>{currentWorkspace.description}</p>
+                  </div>
+                </div>
+              </div>
+            )}
 
             <div className="composer">
               <div className="composer-placeholder">
-                Ask NEXUS anything, or describe what you want to build...
+                {activeWorkspace === "general-ai"
+                  ? "Ask NEXUS anything, or describe what you want to build..."
+                  : `${currentWorkspace.name} workspace is being prepared...`}
               </div>
 
               <div className="composer-footer">
@@ -185,12 +143,13 @@ function App() {
       {/* RIGHT CONTEXT PANEL */}
       <aside className="context-panel">
         <div className="context-header">
-          <h3>Context</h3>
+          <h3>{currentWorkspace.contextTitle}</h3>
           <span className="panel-menu">•••</span>
         </div>
 
         <div className="context-block">
           <p className="context-label">ACTIVE MODEL</p>
+
           <div className="context-card">
             <div className="context-icon purple-bg">✳</div>
             <div>
@@ -202,6 +161,7 @@ function App() {
 
         <div className="context-block">
           <p className="context-label">PROJECT</p>
+
           <div className="context-card">
             <div className="context-icon blue-bg">▱</div>
             <div>
@@ -236,8 +196,9 @@ function App() {
           <div className="tip-icon">✦</div>
           <strong>Getting started</strong>
           <p>
-            Connect a local AI model and open a project to unlock
-            the full NEXUS development experience.
+            {activeWorkspace === "general-ai"
+              ? "Connect a local AI model and open a project to unlock the full NEXUS development experience."
+              : `${currentWorkspace.description} This workspace foundation is ready for future development.`}
           </p>
         </div>
       </aside>
