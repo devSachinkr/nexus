@@ -1,0 +1,119 @@
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-width: 1000px;
+  min-height: 650px;
+  font-family: Inter, "Segoe UI", sans-serif;
+  background: #09090b;
+  color: #f4f4f5;
+}
+
+.app {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  position: relative;
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 40%, #181329 0%, #09090b 55%);
+}
+
+.glow {
+  position: absolute;
+  width: 350px;
+  height: 350px;
+  border-radius: 50%;
+  filter: blur(120px);
+  opacity: 0.22;
+  pointer-events: none;
+}
+
+.glow-one {
+  background: #9333ea;
+  top: 10%;
+  left: 15%;
+}
+
+.glow-two {
+  background: #0891b2;
+  bottom: 10%;
+  right: 15%;
+}
+
+.welcome {
+  position: relative;
+  z-index: 1;
+  text-align: center;
+  max-width: 650px;
+  padding: 40px;
+}
+
+.logo {
+  width: 76px;
+  height: 76px;
+  margin: 0 auto 30px;
+  display: grid;
+  place-items: center;
+  border: 1px solid #a855f7;
+  border-radius: 22px;
+  background: linear-gradient(135deg, #581c87, #164e63);
+  box-shadow: 0 0 50px #9333ea35;
+  font-size: 38px;
+  font-weight: 800;
+}
+
+.eyebrow {
+  color: #a78bfa;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 3px;
+}
+
+h1 {
+  margin: 18px 0;
+  font-size: 48px;
+  letter-spacing: -2px;
+}
+
+h1 span {
+  background: linear-gradient(90deg, #c084fc, #22d3ee);
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.description {
+  color: #a1a1aa;
+  font-size: 15px;
+  line-height: 1.8;
+}
+
+.status {
+  width: fit-content;
+  margin: 35px auto 0;
+  padding: 12px 18px;
+  border: 1px solid #27272a;
+  border-radius: 30px;
+  background: #18181b;
+  color: #d4d4d8;
+  font-size: 13px;
+}
+
+.status-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 9px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 10px #22c55e;
+}
+
+.version {
+  margin-top: 25px;
+  color: #71717a;
+  font-size: 12px;
+}

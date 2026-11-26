@@ -35,3 +35,7 @@ data/
 # OS files
 .DS_Store
 Thumbs.db
+
+
+# Internal project tracking - local only
+PROJECT_STATUS.md
