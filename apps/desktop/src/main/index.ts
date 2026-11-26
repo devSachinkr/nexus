@@ -1,5 +1,5 @@
 
-import { app, BrowserWindow, ipcMain } from "electron";
+import { app, BrowserWindow, ipcMain,Menu } from "electron";
 import { join } from "node:path";
 
 let mainWindow: BrowserWindow | null = null;
@@ -36,6 +36,7 @@ function createWindow(): void {
 ipcMain.handle("app:get-version", () => app.getVersion());
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null);
   createWindow();
 
   app.on("activate", () => {

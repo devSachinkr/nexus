@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import Sidebar from "./components/Sidebar";
 import { workspaces, type WorkspaceId } from "./config/workspaces";
+import SettingsPanel from "./components/SettingsPanel";
 import {
   createSession,
   getSessions,
@@ -8,7 +9,13 @@ import {
   deleteSession,
   type Session,
 } from "./sessions/sessionStore";
+import {
+  getThemePreferences,
+  updateThemePreferences,
+  applyTheme,
+} from "./config/themeStore";
 
+import type { ThemePreferences } from "./config/themes";
 function App() {
   const [version, setVersion] = useState("Loading...");
   const [activeWorkspace, setActiveWorkspace] =
@@ -16,7 +23,9 @@ function App() {
 
   const [sessions, setSessions] = useState<Session[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
-
+  const [themePreferences, setThemePreferences] =
+    useState<ThemePreferences>(getThemePreferences);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const currentWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspace,
   )!;
@@ -36,6 +45,23 @@ function App() {
     }
   }, []);
 
+  useEffect(() => {
+    applyTheme(themePreferences);
+
+    const mediaQuery = window.matchMedia("(prefers-color-scheme: dark)");
+
+    const handleSystemThemeChange = () => {
+      if (themePreferences.mode === "system") {
+        applyTheme(themePreferences);
+      }
+    };
+
+    mediaQuery.addEventListener("change", handleSystemThemeChange);
+
+    return () => {
+      mediaQuery.removeEventListener("change", handleSystemThemeChange);
+    };
+  }, [themePreferences]);
   const handleCreateSession = () => {
     const newSession = createSession(activeWorkspace);
 
@@ -93,7 +119,10 @@ function App() {
 
     setActiveSessionId(workspaceSession?.id ?? null);
   };
-
+  const handleThemeChange = (preferences: ThemePreferences) => {
+    updateThemePreferences(preferences);
+    setThemePreferences(preferences);
+  };
   return (
     <main className="nexus-app">
       {/* LEFT SIDEBAR */}
@@ -106,6 +135,7 @@ function App() {
         onSelectSession={handleSelectSession}
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
+        onOpenSettings={() => setIsSettingsOpen(true)}
       />
 
       {/* MAIN CONTENT */}
@@ -289,6 +319,13 @@ function App() {
           </p>
         </div>
       </aside>
+      {isSettingsOpen && (
+        <SettingsPanel
+          preferences={themePreferences}
+          onThemeChange={handleThemeChange}
+          onClose={() => setIsSettingsOpen(false)}
+        />
+      )}
     </main>
   );
 }

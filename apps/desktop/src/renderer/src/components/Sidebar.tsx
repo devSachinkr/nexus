@@ -11,6 +11,7 @@ interface SidebarProps {
   onSelectSession: (sessionId: string) => void;
   onDeleteSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, newTitle: string) => void;
+  onOpenSettings: () => void;
 }
 
 export default function Sidebar({
@@ -19,6 +20,7 @@ export default function Sidebar({
   sessions,
   activeSessionId,
   onCreateSession,
+  onOpenSettings,
   onSelectSession,
   onRenameSession,
   onDeleteSession,
@@ -47,7 +49,7 @@ export default function Sidebar({
     setEditingSessionId(null);
     setEditingTitle("");
   };
-  
+
   return (
     <aside className="sidebar">
       <div className="brand">
@@ -181,9 +183,10 @@ export default function Sidebar({
       </div>
 
       <div className="sidebar-bottom">
-        <div className="sidebar-link">
-          <span>⚙</span> Settings
-        </div>
+        <button type="button" className="sidebar-link" onClick={onOpenSettings}>
+          <span>⚙</span>
+          Settings
+        </button>
 
         <div className="profile">
           <div className="profile-avatar">N</div>
