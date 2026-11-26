@@ -1,0 +1,37 @@
+
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Build outputs
+dist/
+build/
+release/
+out/
+.next/
+.vite/
+
+# Testing
+coverage/
+
+# Tool caches
+.turbo/
+.cache/
+
+# Logs
+*.log
+
+# Local databases and data
+*.sqlite
+*.sqlite3
+*.db
+data/
+
+# OS files
+.DS_Store
+Thumbs.db
