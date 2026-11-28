@@ -1,7 +1,10 @@
 
 import { app, BrowserWindow, ipcMain,Menu } from "electron";
 import { join } from "node:path";
-
+import {
+  checkOllamaConnection,
+  getOllamaModels,
+} from "./services/ollama";
 let mainWindow: BrowserWindow | null = null;
 
 function createWindow(): void {
@@ -35,6 +38,13 @@ function createWindow(): void {
 
 ipcMain.handle("app:get-version", () => app.getVersion());
 
+ipcMain.handle("ollama:check-connection", async () => {
+  return await checkOllamaConnection();
+});
+
+ipcMain.handle("ollama:get-models", async () => {
+  return await getOllamaModels();
+});
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
   createWindow();

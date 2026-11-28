@@ -14,7 +14,6 @@ import {
   updateThemePreferences,
   applyTheme,
 } from "./config/themeStore";
-
 import type { ThemePreferences } from "./config/themes";
 function App() {
   const [version, setVersion] = useState("Loading...");
@@ -26,10 +25,50 @@ function App() {
   const [themePreferences, setThemePreferences] =
     useState<ThemePreferences>(getThemePreferences);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [ollamaConnection, setOllamaConnection] =
+    useState<OllamaConnectionResult>({
+      connected: false,
+    });
+
+  const [ollamaModels, setOllamaModels] = useState<OllamaModel[]>([]);
+
+  const [isOllamaLoading, setIsOllamaLoading] = useState(true);
   const currentWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspace,
   )!;
+  const refreshOllamaStatus = async () => {
+    setIsOllamaLoading(true);
 
+    try {
+      const connection = await window.nexus.ollama.checkConnection();
+
+      setOllamaConnection(connection);
+
+      if (connection.connected) {
+        const result = await window.nexus.ollama.getModels();
+
+        if (result.success) {
+          setOllamaModels(result.models);
+        } else {
+          setOllamaModels([]);
+        }
+      } else {
+        setOllamaModels([]);
+      }
+    } catch (error) {
+      setOllamaConnection({
+        connected: false,
+        error:
+          error instanceof Error
+            ? error.message
+            : "Unable to connect to Ollama",
+      });
+
+      setOllamaModels([]);
+    } finally {
+      setIsOllamaLoading(false);
+    }
+  };
   useEffect(() => {
     window.nexus
       .getAppVersion()
@@ -38,6 +77,7 @@ function App() {
 
     const savedSessions = getSessions();
     setSessions(savedSessions);
+    void refreshOllamaStatus();
 
     if (savedSessions.length > 0) {
       setActiveSessionId(savedSessions[0].id);
@@ -149,8 +189,22 @@ function App() {
 
           <div className="topbar-actions">
             <div className="connection-status">
-              <span className="status-dot" />
-              Desktop connected
+              <span
+                className="status-dot"
+                style={{
+                  background: isOllamaLoading
+                    ? "#EAB308"
+                    : ollamaConnection.connected
+                      ? "#22C55E"
+                      : "#EF4444",
+                }}
+              />
+
+              {isOllamaLoading
+                ? "Checking AI runtime..."
+                : ollamaConnection.connected
+                  ? "Ollama connected"
+                  : "Ollama disconnected"}
             </div>
             <div className="version-tag">v{version}</div>
           </div>
@@ -231,8 +285,20 @@ function App() {
                 <div className="composer-tools">
                   <span className="tool-button">＋</span>
                   <span className="model-indicator">
-                    <span className="model-dot" />
-                    Local AI · Not connected
+                    <span
+                      className="model-dot"
+                      style={{
+                        background: ollamaConnection.connected
+                          ? "#22C55E"
+                          : "#EF4444",
+                      }}
+                    />
+
+                    {isOllamaLoading
+                      ? "Checking Ollama..."
+                      : ollamaConnection.connected
+                        ? `Ollama · ${ollamaModels.length} models`
+                        : "Local AI · Disconnected"}
                   </span>
                 </div>
 
@@ -261,12 +327,33 @@ function App() {
 
         <div className="context-block">
           <p className="context-label">ACTIVE MODEL</p>
-
+          <button
+            type="button"
+            className="sidebar-link"
+            onClick={refreshOllamaStatus}
+            disabled={isOllamaLoading}
+          >
+            ↻ {isOllamaLoading ? "Checking..." : "Refresh AI connection"}
+          </button>
           <div className="context-card">
             <div className="context-icon purple-bg">✳</div>
+
             <div>
-              <strong>No model selected</strong>
-              <span>Connect a local model</span>
+              <strong>
+                {ollamaConnection.connected
+                  ? `Ollama connected${ollamaConnection.version ? ` · v${ollamaConnection.version}` : ""}`
+                  : isOllamaLoading
+                    ? "Checking Ollama..."
+                    : "Ollama disconnected"}
+              </strong>
+
+              <span>
+                {isOllamaLoading
+                  ? "Checking local runtime..."
+                  : ollamaConnection.connected
+                    ? "Local runtime connected"
+                    : "Start Ollama to connect"}
+              </span>
             </div>
           </div>
         </div>
@@ -300,7 +387,18 @@ function App() {
 
           <div className="system-row">
             <span>AI runtime</span>
-            <span className="system-value offline">Not connected</span>
+
+            <span
+              className={`system-value ${
+                ollamaConnection.connected ? "online" : "offline"
+              }`}
+            >
+              {isOllamaLoading
+                ? "Checking..."
+                : ollamaConnection.connected
+                  ? "Connected"
+                  : "Disconnected"}
+            </span>
           </div>
 
           <div className="system-row">
