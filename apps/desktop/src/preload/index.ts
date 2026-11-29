@@ -10,6 +10,7 @@ type WorkspaceId =
 interface ChatStreamRequest {
   requestId: string;
   model: string;
+  providerId?: string;
   messages: {
     role: "user" | "assistant";
     content: string;
@@ -35,6 +36,17 @@ interface StreamErrorEvent {
 const nexusAPI = {
   getAppVersion: (): Promise<string> =>
     ipcRenderer.invoke("app:get-version"),
+
+  providers: {
+    list: () =>
+      ipcRenderer.invoke("providers:list"),
+
+    checkHealth: (providerId: string) =>
+      ipcRenderer.invoke("providers:check-health", providerId),
+
+    getModels: (providerId: string) =>
+      ipcRenderer.invoke("providers:get-models", providerId),
+  },
 
   ollama: {
     checkConnection: () =>

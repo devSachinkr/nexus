@@ -1,4 +1,3 @@
-
 import {
   app,
   BrowserWindow,
@@ -7,18 +6,15 @@ import {
   dialog,
   type IpcMainInvokeEvent,
 } from "electron";
-
+import {
+  registerProviderCapabilities,
+  getModelCapabilities,
+} from "./services/ai/capabilities/modelCapabilities";
 import { join } from "node:path";
 
-import {
-  initializeDatabase,
-  closeDatabase,
-} from "./database/database";
+import { initializeDatabase, closeDatabase } from "./database/database";
 
-import {
-  checkOllamaConnection,
-  getOllamaModels,
-} from "./services/ollama";
+import { checkOllamaConnection, getOllamaModels } from "./services/ollama";
 
 import {
   saveMessage,
@@ -33,11 +29,16 @@ import {
   stopAllChatStreams,
 } from "./services/chat/chatStreamManager";
 
+import { ProviderRegistry } from "./providers/core/providerRegistry";
+import { ProviderManager } from "./providers/core/providerManager";
+import { OllamaProvider } from "./providers/adapters/ollama/ollamaProvider";
+
 import type { WorkspaceId } from "./services/ai/prompts/types";
 
 interface ChatStreamRequest {
   requestId: string;
   model: string;
+  providerId?: string;
   messages: {
     role: "user" | "assistant";
     content: string;
@@ -54,7 +55,45 @@ const VALID_WORKSPACES: WorkspaceId[] = [
 
 let mainWindow: BrowserWindow | null = null;
 
-// Validate that IPC requests originate from the trusted main window.
+const providerRegistry = new ProviderRegistry();
+const providerManager = new ProviderManager(providerRegistry);
+
+providerManager.setModelDiscoveryListener((providerId, models) => {
+  for (const model of models) {
+    if (model.providerId !== providerId) {
+      continue;
+    }
+
+    const reference = {
+      providerId,
+      modelId: model.modelId,
+    };
+
+    registerProviderCapabilities(reference, model.capabilities, false);
+
+    const registered = getModelCapabilities(reference);
+
+    console.log("[NEXUS] Retrieved capabilities:", registered);
+
+    const unknownProvider = getModelCapabilities({
+      providerId: "unknown-provider",
+      modelId: model.modelId,
+    });
+
+    console.log("[NEXUS] Unknown provider defaults:", unknownProvider);
+
+    const isolatedCopy = getModelCapabilities(reference);
+    isolatedCopy.vision = true;
+
+    const afterMutation = getModelCapabilities(reference);
+
+    console.log(
+      "[NEXUS] Registry mutation protection:",
+      afterMutation.vision === registered.vision,
+    );
+    console.log("[NEXUS] Capability registration:", reference);
+  }
+});
 function validateRenderer(event: IpcMainInvokeEvent): void {
   if (
     !mainWindow ||
@@ -65,21 +104,17 @@ function validateRenderer(event: IpcMainInvokeEvent): void {
   }
 }
 
-// Runtime validation for untrusted IPC payloads.
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isWorkspaceId(value: unknown): value is WorkspaceId {
   return (
-    typeof value === "string" &&
-    VALID_WORKSPACES.includes(value as WorkspaceId)
+    typeof value === "string" && VALID_WORKSPACES.includes(value as WorkspaceId)
   );
 }
 
-function isChatMessageInput(
-  input: unknown,
-): input is CreateChatMessageInput {
+function isChatMessageInput(input: unknown): input is CreateChatMessageInput {
   return (
     isRecord(input) &&
     typeof input.sessionId === "string" &&
@@ -94,10 +129,17 @@ function isChatMessageInput(
   );
 }
 
-function isChatStreamRequest(
-  request: unknown,
-): request is ChatStreamRequest {
+function isChatStreamRequest(request: unknown): request is ChatStreamRequest {
   if (!isRecord(request)) {
+    return false;
+  }
+
+  if (
+    request.providerId !== undefined &&
+    (typeof request.providerId !== "string" ||
+      request.providerId.trim().length === 0 ||
+      request.providerId.length > 128)
+  ) {
     return false;
   }
 
@@ -115,8 +157,6 @@ function isChatStreamRequest(
     return false;
   }
 
-  // Workspace is optional temporarily for backward compatibility.
-  // If supplied, it must be one of the registered workspaces.
   if (
     request.workspaceId !== undefined &&
     !isWorkspaceId(request.workspaceId)
@@ -124,8 +164,6 @@ function isChatStreamRequest(
     return false;
   }
 
-  // Only user and assistant messages are accepted from Renderer.
-  // System prompts are generated exclusively in the Main Process.
   return request.messages.every(
     (message: unknown) =>
       isRecord(message) &&
@@ -136,7 +174,6 @@ function isChatStreamRequest(
   );
 }
 
-// Create the main application window.
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -152,7 +189,7 @@ function createWindow(): void {
       sandbox: true,
     },
   });
-
+  mainWindow.webContents.openDevTools({ mode: "detach" });
   const windowContents = mainWindow.webContents;
 
   windowContents.once("destroyed", () => {
@@ -162,9 +199,7 @@ function createWindow(): void {
   if (process.env.ELECTRON_RENDERER_URL) {
     void mainWindow.loadURL(process.env.ELECTRON_RENDERER_URL);
   } else {
-    void mainWindow.loadFile(
-      join(__dirname, "../renderer/index.html"),
-    );
+    void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
 
   mainWindow.on("closed", () => {
@@ -172,21 +207,54 @@ function createWindow(): void {
   });
 }
 
-// Application IPC.
 ipcMain.handle("app:get-version", (event) => {
   validateRenderer(event);
   return app.getVersion();
 });
 
-// Ollama IPC.
+// Generic provider IPC.
+ipcMain.handle("providers:list", (event) => {
+  validateRenderer(event);
+  return providerManager.getProviderIds();
+});
+
+ipcMain.handle("providers:check-health", async (event, providerId: unknown) => {
+  validateRenderer(event);
+
+  if (
+    typeof providerId !== "string" ||
+    !providerId.trim() ||
+    providerId.length > 128
+  ) {
+    throw new Error("Invalid provider ID.");
+  }
+
+  return providerManager.checkProviderHealth(providerId);
+});
+
+ipcMain.handle("providers:get-models", async (event, providerId: unknown) => {
+  validateRenderer(event);
+
+  if (
+    typeof providerId !== "string" ||
+    !providerId.trim() ||
+    providerId.length > 128
+  ) {
+    throw new Error("Invalid provider ID.");
+  }
+
+  return providerManager.getProviderModels(providerId);
+});
+
+// Legacy Ollama IPC retained for backward compatibility.
 ipcMain.handle("ollama:check-connection", async (event) => {
   validateRenderer(event);
-  return await checkOllamaConnection();
+  return checkOllamaConnection();
 });
 
 ipcMain.handle("ollama:get-models", async (event) => {
   validateRenderer(event);
-  return await getOllamaModels();
+  return getOllamaModels();
 });
 
 // Chat persistence IPC.
@@ -236,7 +304,7 @@ ipcMain.handle("chat:start-stream", (event, request: unknown) => {
     throw new Error("Invalid chat stream request.");
   }
 
-  startChatStream(event.sender, request);
+  startChatStream(event.sender, request, providerManager);
 
   return { success: true };
 });
@@ -257,20 +325,23 @@ ipcMain.handle("chat:stop-stream", (event, requestId: unknown) => {
   };
 });
 
-// Initialize the application.
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   try {
     initializeDatabase();
+
+    providerManager.register(new OllamaProvider());
+
+    await providerManager.initializeProvider("ollama", {
+      providerId: "ollama",
+      enabled: true,
+      baseUrl: "http://127.0.0.1:11434",
+      requestTimeoutMs: 3000,
+    });
   } catch (error) {
     const message =
-      error instanceof Error
-        ? error.message
-        : "Unknown database error";
+      error instanceof Error ? error.message : "Unknown initialization error";
 
-    dialog.showErrorBox(
-      "NEXUS Database Initialization Failed",
-      message,
-    );
+    dialog.showErrorBox("NEXUS Initialization Failed", message);
 
     app.quit();
     return;
@@ -287,7 +358,6 @@ app.whenReady().then(() => {
   });
 });
 
-// Close the database when the application exits.
 app.on("before-quit", () => {
   closeDatabase();
 });

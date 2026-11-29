@@ -39,11 +39,11 @@ export interface ModelCapabilities {
 export interface PromptContext {
   workspaceId: WorkspaceId;
   modelName: string;
+  providerId?: string;
   userMessage: string;
   conversationLanguage?: ResponseLanguage;
   explicitLanguageOverride?: ResponseLanguage;
 }
-
 export interface ComposedPrompt {
   systemPrompt: string;
   language: LanguageDetection;

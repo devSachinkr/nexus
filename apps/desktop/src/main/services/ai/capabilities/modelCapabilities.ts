@@ -1,5 +1,9 @@
 
 import type { ModelCapabilities } from "../prompts/types";
+import type {
+  ModelCapabilitySet,
+  ModelReference,
+} from "../../../providers/core/types";
 
 const DEFAULT_CAPABILITIES: ModelCapabilities = {
   text: true,
@@ -12,22 +16,66 @@ const DEFAULT_CAPABILITIES: ModelCapabilities = {
 
 const capabilityRegistry = new Map<string, ModelCapabilities>();
 
+function getRegistryKey(reference: ModelReference): string {
+  return `${reference.providerId}:${reference.modelId}`;
+}
+
+function cloneCapabilities(
+  capabilities: ModelCapabilities,
+): ModelCapabilities {
+  return { ...capabilities };
+}
+
+function mapCapability(
+  value: ModelCapabilitySet[keyof ModelCapabilitySet],
+): boolean {
+  return value === "supported";
+}
+
 export function registerModelCapabilities(
-  modelName: string,
+  reference: ModelReference,
   capabilities: ModelCapabilities,
 ): void {
-  capabilityRegistry.set(modelName, { ...capabilities });
+  capabilityRegistry.set(
+    getRegistryKey(reference),
+    cloneCapabilities(capabilities),
+  );
+}
+
+export function registerProviderCapabilities(
+  reference: ModelReference,
+  capabilities: ModelCapabilitySet,
+  verified = false,
+): void {
+  const mappedCapabilities: ModelCapabilities = {
+    text: capabilities.text === undefined
+      ? DEFAULT_CAPABILITIES.text
+      : mapCapability(capabilities.text),
+
+    vision: mapCapability(capabilities.vision ?? "unknown"),
+    toolCalling: mapCapability(capabilities.toolCalling ?? "unknown"),
+    structuredOutput: mapCapability(
+      capabilities.structuredOutput ?? "unknown",
+    ),
+    streaming: mapCapability(capabilities.streaming ?? "unknown"),
+    verified,
+  };
+
+  registerModelCapabilities(reference, mappedCapabilities);
 }
 
 export function getModelCapabilities(
-  modelName: string,
+  reference: ModelReference,
 ): ModelCapabilities {
-  const capabilities = capabilityRegistry.get(modelName);
+  const capabilities = capabilityRegistry.get(
+    getRegistryKey(reference),
+  );
 
   return capabilities
-    ? { ...capabilities }
-    : { ...DEFAULT_CAPABILITIES };
+    ? cloneCapabilities(capabilities)
+    : cloneCapabilities(DEFAULT_CAPABILITIES);
 }
+
 
 export function getCapabilityInstructions(
   capabilities: ModelCapabilities,
@@ -73,3 +121,6 @@ export function getCapabilityInstructions(
 
   return instructions.join("\n");
 }
+
+
+

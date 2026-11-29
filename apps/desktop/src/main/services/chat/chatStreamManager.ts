@@ -1,10 +1,8 @@
 
 import type { WebContents } from "electron";
 
-import {
-  streamChatCompletion,
-  type OllamaChatMessage,
-} from "./chatService";
+import type { ProviderManager } from "../../providers/core/providerManager";
+import type { ChatCompletionRequest } from "../../providers/core/types";
 
 import { composePrompt } from "../ai/prompts/promptComposer";
 import type { WorkspaceId } from "../ai/prompts/types";
@@ -12,7 +10,11 @@ import type { WorkspaceId } from "../ai/prompts/types";
 interface ChatStreamRequest {
   requestId: string;
   model: string;
-  messages: OllamaChatMessage[];
+  providerId?: string;
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+  }[];
   workspaceId?: WorkspaceId;
 }
 
@@ -43,8 +45,10 @@ function sendStreamEvent(
 export function startChatStream(
   sender: WebContents,
   request: ChatStreamRequest,
+  providerManager: ProviderManager,
 ): void {
   const { requestId, model, messages } = request;
+  const providerId = request.providerId ?? "ollama";
 
   if (!requestId?.trim()) {
     throw new Error("A valid stream request ID is required.");
@@ -54,11 +58,14 @@ export function startChatStream(
     throw new Error("A stream with this request ID already exists.");
   }
 
+  if (!providerId.trim() || !model.trim()) {
+    throw new Error("A valid provider and model must be selected.");
+  }
+
   if (!Array.isArray(messages) || messages.length === 0) {
     throw new Error("At least one chat message is required.");
   }
 
-  // Never trust a system prompt supplied by the renderer.
   const conversationMessages = messages.filter(
     (message) =>
       message.role === "user" || message.role === "assistant",
@@ -78,20 +85,25 @@ export function startChatStream(
     throw new Error("Invalid workspace selected.");
   }
 
-  // Compose the system prompt inside the trusted Main Process.
-  const composedPrompt = composePrompt({
-    workspaceId,
-    modelName: model,
-    userMessage: lastUserMessage.content,
-  });
-
-  const messagesWithSystemPrompt: OllamaChatMessage[] = [
-    {
-      role: "system",
-      content: composedPrompt.systemPrompt,
+ const composedPrompt = composePrompt({
+  workspaceId,
+  providerId,
+  modelName: model,
+  userMessage: lastUserMessage.content,
+});
+  const chatRequest: ChatCompletionRequest = {
+    model: {
+      providerId,
+      modelId: model,
     },
-    ...conversationMessages,
-  ];
+    messages: [
+      {
+        role: "system",
+        content: composedPrompt.systemPrompt,
+      },
+      ...conversationMessages,
+    ],
+  };
 
   const controller = new AbortController();
 
@@ -102,9 +114,8 @@ export function startChatStream(
 
   void (async () => {
     try {
-      await streamChatCompletion(
-        model,
-        messagesWithSystemPrompt,
+      await providerManager.streamChat(
+        chatRequest,
         controller.signal,
         (token) => {
           sendStreamEvent(sender, "chat:stream-token", {

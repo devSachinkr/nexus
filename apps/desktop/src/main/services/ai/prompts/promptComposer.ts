@@ -7,7 +7,10 @@ import {
   resolveResponseLanguage,
 } from "./languageDetector";
 
-import { getModelCapabilities, getCapabilityInstructions } from "../capabilities/modelCapabilities";
+import {
+  getModelCapabilities,
+  getCapabilityInstructions,
+} from "../capabilities/modelCapabilities";
 
 import type {
   ComposedPrompt,
@@ -65,7 +68,10 @@ export function composePrompt(
     context.explicitLanguageOverride,
   );
 
-  const capabilities = getModelCapabilities(context.modelName);
+  const capabilities = getModelCapabilities({
+    providerId: context.providerId ?? "ollama",
+    modelId: context.modelName,
+  });
 
   const workspacePrompt =
     WORKSPACE_PROMPTS[context.workspaceId];
@@ -92,4 +98,3 @@ export function composePrompt(
     capabilities,
   };
 }
-

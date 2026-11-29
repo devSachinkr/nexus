@@ -8,6 +8,56 @@ declare global {
     | "design-studio"
     | "presentations";
 
+  type CapabilitySupport =
+    | "supported"
+    | "unsupported"
+    | "unknown";
+
+  type ModelCapability =
+    | "text"
+    | "vision"
+    | "toolCalling"
+    | "structuredOutput"
+    | "streaming";
+
+  interface ModelCapabilitySet {
+    text?: CapabilitySupport;
+    vision?: CapabilitySupport;
+    toolCalling?: CapabilitySupport;
+    structuredOutput?: CapabilitySupport;
+    streaming?: CapabilitySupport;
+  }
+
+  interface AIModel {
+    providerId: string;
+    modelId: string;
+    displayName: string;
+    capabilities: ModelCapabilitySet;
+    metadata?: {
+      sizeBytes?: number;
+      digest?: string;
+      modifiedAt?: string;
+      family?: string;
+      parameterSize?: string;
+      quantization?: string;
+    };
+  }
+
+  type ProviderConnectionStatus =
+    | "connected"
+    | "disconnected"
+    | "error"
+    | "unknown";
+
+  interface ProviderHealth {
+    providerId: string;
+    status: ProviderConnectionStatus;
+    checkedAt: number;
+    version?: string;
+    latencyMs?: number;
+    error?: string;
+  }
+
   interface OllamaModel {
     name: string;
     model: string;
@@ -47,6 +97,7 @@ declare global {
   interface ChatStreamRequest {
     requestId: string;
     model: string;
+    providerId?: string;
     messages: {
       role: "user" | "assistant";
       content: string;
@@ -72,6 +123,18 @@ declare global {
   interface Window {
     nexus: {
       getAppVersion: () => Promise<string>;
+
+      providers: {
+        list: () => Promise<string[]>;
+
+        checkHealth: (
+          providerId: string,
+        ) => Promise<ProviderHealth>;
+
+        getModels: (
+          providerId: string,
+        ) => Promise<AIModel[]>;
+      };
 
       ollama: {
         checkConnection: () => Promise<OllamaConnectionResult>;
