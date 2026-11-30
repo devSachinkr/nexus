@@ -8,14 +8,12 @@ export interface ModelReference {
   modelId: ModelId;
 }
 
-
 export type ChatMessageRole = "system" | "user" | "assistant";
 
 export interface ProviderChatMessage {
   role: ChatMessageRole;
   content: string;
 }
-
 
 export interface ChatGenerationOptions {
   temperature?: number;
@@ -30,7 +28,6 @@ export interface ChatCompletionRequest {
   messages: ProviderChatMessage[];
   options?: ChatGenerationOptions;
 }
-
 
 export type CapabilitySupport =
   | "supported"
@@ -63,6 +60,26 @@ export type ProviderFeatureSet = Partial<
 >;
 
 /**
+ * Normalized metadata shared across different AI providers.
+ * Only populate fields when the provider supplies reliable data.
+ */
+export interface ModelMetadata {
+  sizeBytes?: number;
+  digest?: string;
+  modifiedAt?: string;
+
+  family?: string;
+  families?: string[];
+  architecture?: string;
+  format?: string;
+
+  parameterSize?: string;
+  quantization?: string;
+
+  contextLength?: number;
+}
+
+/**
  * Unified model representation.
  */
 export interface AIModel {
@@ -72,14 +89,7 @@ export interface AIModel {
 
   capabilities: ModelCapabilitySet;
 
-  metadata?: {
-    sizeBytes?: number;
-    digest?: string;
-    modifiedAt?: string;
-    family?: string;
-    parameterSize?: string;
-    quantization?: string;
-  };
+  metadata?: ModelMetadata;
 }
 
 /**
@@ -101,7 +111,6 @@ export interface ProviderHealth {
   latencyMs?: number;
   error?: string;
 }
-
 
 export interface ProviderConfiguration {
   providerId: ProviderId;

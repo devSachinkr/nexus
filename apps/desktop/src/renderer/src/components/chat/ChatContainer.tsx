@@ -1,6 +1,8 @@
+
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { WorkspaceId } from "../../config/workspaces";
+import type { ModelReference } from "../../types/model";
 
 import { useChat } from "../../hooks/chat/useChat";
 import { useChatStream } from "../../hooks/chat/useChatStream";
@@ -12,14 +14,15 @@ import ChatComposer from "./ChatComposer";
 interface ChatContainerProps {
   sessionId: string;
   workspaceId: WorkspaceId;
-  models: OllamaModel[];
-  selectedModel: string;
-  onModelChange: (model: string) => void;
+  models: AIModel[];
+  selectedModel: ModelReference | null;
+  onModelChange: (model: ModelReference) => void;
   disabled?: boolean;
 }
 
 interface ActiveGeneration {
   sessionId: string;
+  providerId: string;
   model: string;
 }
 
@@ -50,15 +53,22 @@ export default function ChatContainer({
   } = useChatStream();
 
   const [submitError, setSubmitError] = useState<string | null>(null);
+
   const [persistingResponse, setPersistingResponse] = useState<{
     sessionId: string;
     content: string;
   } | null>(null);
+
   const activeGeneration = useRef<ActiveGeneration | null>(null);
   const previousSessionId = useRef(sessionId);
   const currentSessionId = useRef(sessionId);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
   currentSessionId.current = sessionId;
+
+  // =========================================
+  // SESSION SWITCHING
+  // =========================================
 
   useEffect(() => {
     if (previousSessionId.current !== sessionId) {
@@ -73,14 +83,26 @@ export default function ChatContainer({
     }
   }, [sessionId, stopGeneration]);
 
+  // =========================================
+  // SEND MESSAGE
+  // =========================================
+
   const handleSend = useCallback(
     async (content: string) => {
-      if (!sessionId || !selectedModel || isGenerating || disabled) {
+      if (
+        !sessionId ||
+        !selectedModel ||
+        !selectedModel.providerId ||
+        !selectedModel.modelId ||
+        isGenerating ||
+        disabled
+      ) {
         return;
       }
 
       const targetSessionId = sessionId;
-      const targetModel = selectedModel;
+      const targetProviderId = selectedModel.providerId;
+      const targetModel = selectedModel.modelId;
       const targetWorkspaceId = workspaceId;
 
       setSubmitError(null);
@@ -97,6 +119,7 @@ export default function ChatContainer({
 
         activeGeneration.current = {
           sessionId: targetSessionId,
+          providerId: targetProviderId,
           model: targetModel,
         };
 
@@ -106,6 +129,7 @@ export default function ChatContainer({
         }));
 
         await startGeneration({
+          providerId: targetProviderId,
           model: targetModel,
           messages: conversation,
           workspaceId: targetWorkspaceId,
@@ -132,9 +156,15 @@ export default function ChatContainer({
     ],
   );
 
+  // =========================================
+  // SAVE AI RESPONSE
+  // =========================================
+
   useEffect(() => {
     const isTerminalStatus =
-      status === "completed" || status === "cancelled" || status === "error";
+      status === "completed" ||
+      status === "cancelled" ||
+      status === "error";
 
     if (!isTerminalStatus) return;
 
@@ -161,14 +191,21 @@ export default function ChatContainer({
           sessionId: generation.sessionId,
           role: "assistant",
           content: response,
+          providerId: generation.providerId,
           model: generation.model,
         });
 
-        if (!cancelled && currentSessionId.current === generation.sessionId) {
+        if (
+          !cancelled &&
+          currentSessionId.current === generation.sessionId
+        ) {
           await refreshMessages();
         }
       } catch (err) {
-        if (!cancelled && currentSessionId.current === generation.sessionId) {
+        if (
+          !cancelled &&
+          currentSessionId.current === generation.sessionId
+        ) {
           setSubmitError(
             err instanceof Error ? err.message : "Failed to save AI response.",
           );
@@ -187,9 +224,14 @@ export default function ChatContainer({
     };
   }, [status, streamedContent, refreshMessages]);
 
+  // =========================================
+  // VISIBLE STATE
+  // =========================================
+
   const visibleError = submitError || streamError || chatError;
 
-  const isCurrentGeneration = activeGeneration.current?.sessionId === sessionId;
+  const isCurrentGeneration =
+    activeGeneration.current?.sessionId === sessionId;
 
   const isPersistingCurrentResponse =
     persistingResponse?.sessionId === sessionId;
@@ -202,6 +244,10 @@ export default function ChatContainer({
 
   const visibleActivity = isCurrentGeneration ? activity : null;
 
+  // =========================================
+  // RENDER
+  // =========================================
+
   return (
     <section className="nexus-chat-container">
       <div ref={scrollContainerRef} className="nexus-chat-container__messages">
@@ -211,7 +257,8 @@ export default function ChatContainer({
           isLoading={isLoading}
           streamingContent={visibleStreamingContent}
           isGenerating={
-            (isGenerating && isCurrentGeneration) || isPersistingCurrentResponse
+            (isGenerating && isCurrentGeneration) ||
+            isPersistingCurrentResponse
           }
           activity={visibleActivity}
           onStop={() => {
@@ -237,7 +284,13 @@ export default function ChatContainer({
             void stopGeneration();
           }}
           isGenerating={isGenerating}
-          disabled={disabled || isLoading || !sessionId || models.length === 0}
+          disabled={
+            disabled ||
+            isLoading ||
+            !sessionId ||
+            !selectedModel ||
+            models.length === 0
+          }
         />
 
         <p className="nexus-chat-container__disclaimer">

@@ -125,7 +125,11 @@ function isChatMessageInput(input: unknown): input is CreateChatMessageInput {
     input.content.length > 0 &&
     input.content.length <= 1_000_000 &&
     (input.model === undefined ||
-      (typeof input.model === "string" && input.model.length <= 256))
+      (typeof input.model === "string" && input.model.length <= 256)) &&
+    (input.providerId === undefined ||
+      (typeof input.providerId === "string" &&
+        input.providerId.trim().length > 0 &&
+        input.providerId.length <= 128))
   );
 }
 
@@ -189,7 +193,6 @@ function createWindow(): void {
       sandbox: true,
     },
   });
-  mainWindow.webContents.openDevTools({ mode: "detach" });
   const windowContents = mainWindow.webContents;
 
   windowContents.once("destroyed", () => {

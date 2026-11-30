@@ -1,4 +1,3 @@
-
 import type { AIProvider } from "../../core/interfaces";
 
 import type {
@@ -25,9 +24,7 @@ export class OllamaProvider implements AIProvider {
   private readonly client = new OllamaClient();
   private initialized = false;
 
-  async initialize(
-    configuration: ProviderConfiguration,
-  ): Promise<void> {
+  async initialize(configuration: ProviderConfiguration): Promise<void> {
     if (configuration.providerId !== this.id) {
       throw new Error("Invalid Ollama provider configuration.");
     }
@@ -46,23 +43,66 @@ export class OllamaProvider implements AIProvider {
 
     const models = await this.client.listModels();
 
-    return models.map((model) => ({
-      providerId: this.id,
-      modelId: model.name,
-      displayName: model.name,
-      capabilities: {
-        text: "supported",
-        streaming: "supported",
-        vision: "unknown",
-        toolCalling: "unknown",
-        structuredOutput: "unknown",
-      },
-      metadata: {
-        sizeBytes: model.size,
-        digest: model.digest,
-        modifiedAt: model.modified_at,
-      },
-    }));
+    return Promise.all(
+      models.map(async (model): Promise<AIModel> => {
+        const details = await this.client.getModelDetails(model.name);
+
+        return {
+          providerId: this.id,
+          modelId: model.name,
+          displayName: model.name,
+
+          capabilities: {
+            text: "supported",
+            streaming: "supported",
+
+            vision:
+              details?.capabilities === undefined
+                ? "unknown"
+                : details.capabilities.includes("vision")
+                  ? "supported"
+                  : "unsupported",
+
+            toolCalling:
+              details?.capabilities === undefined
+                ? "unknown"
+                : details.capabilities.includes("tools")
+                  ? "supported"
+                  : "unsupported",
+
+            structuredOutput: "unknown",
+          },
+
+          metadata: {
+            sizeBytes: model.size,
+            digest: model.digest,
+            modifiedAt: model.modified_at,
+
+            ...(details?.family ? { family: details.family } : {}),
+
+            ...(details?.families ? { families: details.families } : {}),
+
+            ...(details?.architecture
+              ? { architecture: details.architecture }
+              : {}),
+
+            ...(details?.format ? { format: details.format } : {}),
+
+            ...(details?.parameterSize
+              ? { parameterSize: details.parameterSize }
+              : {}),
+
+            ...(details?.quantization
+              ? { quantization: details.quantization }
+              : {}),
+
+            ...(details?.contextLength !== undefined
+              ? { contextLength: details.contextLength }
+              : {}),
+          },
+        };
+      }),
+    );
   }
 
   async streamChat(

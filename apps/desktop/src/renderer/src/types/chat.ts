@@ -8,6 +8,7 @@ export interface ChatMessage {
   content: string;
   createdAt: number;
   model?: string;
+  providerId?: string;
 }
 
 export interface CreateChatMessageInput {
@@ -15,6 +16,7 @@ export interface CreateChatMessageInput {
   role: ChatRole;
   content: string;
   model?: string;
+  providerId?: string;
 }
 
 export interface ChatHistoryResult {

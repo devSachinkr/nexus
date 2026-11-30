@@ -62,6 +62,7 @@ const nexusAPI = {
       role: "user" | "assistant";
       content: string;
       model?: string;
+      providerId?: string;
     }) => ipcRenderer.invoke("chat:save-message", input),
 
     getMessages: (sessionId: string) =>

@@ -12,6 +12,7 @@ type StreamStatus =
   | "error";
 
 interface StartChatStreamInput {
+  providerId: string;
   model: string;
   messages: ChatStreamRequest["messages"];
   workspaceId: WorkspaceId;
@@ -31,7 +32,7 @@ interface UseChatStreamReturn {
 const createActivitySteps = (): ActivityStep[] => [
   {
     id: "submit-request",
-    label: "Submitting request to Ollama",
+    label: "Submitting request to AI provider",
     status: "running",
   },
   {
@@ -137,6 +138,7 @@ export function useChatStream(): UseChatStreamReturn {
 
   const startGeneration = useCallback(
     async ({
+      providerId,
       model,
       messages,
       workspaceId,
@@ -145,8 +147,14 @@ export function useChatStream(): UseChatStreamReturn {
         throw new Error("A chat generation is already running.");
       }
 
-      if (!model.trim() || messages.length === 0) {
-        throw new Error("A model and at least one message are required.");
+      if (
+        !providerId.trim() ||
+        !model.trim() ||
+        messages.length === 0
+      ) {
+        throw new Error(
+          "A provider, model and at least one message are required.",
+        );
       }
 
       const requestId = crypto.randomUUID();
@@ -166,6 +174,7 @@ export function useChatStream(): UseChatStreamReturn {
       try {
         const result = await window.nexus.chat.startStream({
           requestId,
+          providerId,
           model,
           messages,
           workspaceId,

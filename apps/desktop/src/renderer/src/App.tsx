@@ -1,4 +1,8 @@
-import { useEffect, useState } from "react";
+
+import { useCallback, useEffect, useState } from "react";
+
+import type { ModelReference } from "./types/model";
+import { getModelKey } from "./types/model";
 
 import Sidebar from "./components/Sidebar";
 import SettingsPanel from "./components/SettingsPanel";
@@ -36,14 +40,18 @@ function App() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
-  const [ollamaConnection, setOllamaConnection] =
-    useState<OllamaConnectionResult>({
-      connected: false,
-    });
+  // =========================================
+  // UNIVERSAL MODEL HUB STATE
+  // =========================================
 
-  const [ollamaModels, setOllamaModels] = useState<OllamaModel[]>([]);
-  const [selectedModel, setSelectedModel] = useState("");
-  const [isOllamaLoading, setIsOllamaLoading] = useState(true);
+  const [providerIds, setProviderIds] = useState<string[]>([]);
+  const [providerHealth, setProviderHealth] = useState<ProviderHealth[]>([]);
+  const [models, setModels] = useState<AIModel[]>([]);
+
+  const [selectedModel, setSelectedModel] =
+    useState<ModelReference | null>(null);
+
+  const [isProviderLoading, setIsProviderLoading] = useState(true);
 
   const currentWorkspace = workspaces.find(
     (workspace) => workspace.id === activeWorkspace,
@@ -54,42 +62,111 @@ function App() {
   );
 
   // =========================================
-  // OLLAMA CONNECTION
+  // SELECTED MODEL & PROVIDER
   // =========================================
 
-  const refreshOllamaStatus = async () => {
-    setIsOllamaLoading(true);
+  const selectedModelData = models.find(
+    (model) =>
+      selectedModel !== null &&
+      getModelKey(model) === getModelKey(selectedModel),
+  );
+
+  const selectedProviderId = selectedModel?.providerId ?? "";
+
+  const selectedProviderHealth = providerHealth.find(
+    (provider) => provider.providerId === selectedProviderId,
+  );
+
+  const isSelectedProviderConnected =
+    selectedProviderHealth?.status === "connected";
+
+  const isAnyProviderConnected = providerHealth.some(
+    (provider) => provider.status === "connected",
+  );
+
+  // =========================================
+  // PROVIDER DISCOVERY
+  // =========================================
+
+  const refreshProviders = useCallback(async () => {
+    setIsProviderLoading(true);
 
     try {
-      const connection = await window.nexus.ollama.checkConnection();
+      const registeredProviders = await window.nexus.providers.list();
 
-      setOllamaConnection(connection);
+      setProviderIds(registeredProviders);
 
-      if (connection.connected) {
-        const result = await window.nexus.ollama.getModels();
+      const healthResults = await Promise.all(
+        registeredProviders.map(async (providerId) => {
+          try {
+            return await window.nexus.providers.checkHealth(providerId);
+          } catch (error) {
+            return {
+              providerId,
+              status: "error" as const,
+              checkedAt: Date.now(),
+              error:
+                error instanceof Error
+                  ? error.message
+                  : "Unable to check provider health.",
+            };
+          }
+        }),
+      );
 
-        if (result.success) {
-          setOllamaModels(result.models);
-        } else {
-          setOllamaModels([]);
+      setProviderHealth(healthResults);
+
+      const modelResults = await Promise.all(
+        registeredProviders.map(async (providerId) => {
+          try {
+            return await window.nexus.providers.getModels(providerId);
+          } catch {
+            return [];
+          }
+        }),
+      );
+
+      const discoveredModels = modelResults.flat();
+
+      setModels(discoveredModels);
+
+      // Preserve the previous provider + model combination.
+      // If unavailable, select the first discovered model.
+
+      setSelectedModel((previousModel) => {
+        const matchingModel = discoveredModels.find(
+          (model) =>
+            previousModel !== null &&
+            getModelKey(model) === getModelKey(previousModel),
+        );
+
+        if (matchingModel) {
+          return {
+            providerId: matchingModel.providerId,
+            modelId: matchingModel.modelId,
+          };
         }
-      } else {
-        setOllamaModels([]);
-      }
-    } catch (error) {
-      setOllamaConnection({
-        connected: false,
-        error:
-          error instanceof Error
-            ? error.message
-            : "Unable to connect to Ollama",
-      });
 
-      setOllamaModels([]);
+        const firstModel = discoveredModels[0];
+
+        return firstModel
+          ? {
+              providerId: firstModel.providerId,
+              modelId: firstModel.modelId,
+            }
+          : null;
+      });
+    } catch (error) {
+      console.error("[NEXUS] Provider discovery failed:", error);
+
+      setProviderIds([]);
+      setProviderHealth([]);
+      setModels([]);
+      setSelectedModel(null);
     } finally {
-      setIsOllamaLoading(false);
+      setIsProviderLoading(false);
     }
-  };
+  }, []);
 
   // =========================================
   // INITIALIZATION
@@ -105,13 +182,13 @@ function App() {
 
     setSessions(savedSessions);
 
-    void refreshOllamaStatus();
+    void refreshProviders();
 
     if (savedSessions.length > 0) {
       setActiveSessionId(savedSessions[0].id);
       setActiveWorkspace(savedSessions[0].workspaceId);
     }
-  }, []);
+  }, [refreshProviders]);
 
   // =========================================
   // THEME MANAGEMENT
@@ -134,25 +211,6 @@ function App() {
       mediaQuery.removeEventListener("change", handleSystemThemeChange);
     };
   }, [themePreferences]);
-
-  // =========================================
-  // MODEL SELECTION
-  // =========================================
-
-  useEffect(() => {
-    if (ollamaModels.length === 0) {
-      setSelectedModel("");
-      return;
-    }
-
-    const selectedModelExists = ollamaModels.some(
-      (model) => model.name === selectedModel,
-    );
-
-    if (!selectedModelExists) {
-      setSelectedModel(ollamaModels[0].name);
-    }
-  }, [ollamaModels, selectedModel]);
 
   // =========================================
   // SESSION MANAGEMENT
@@ -226,6 +284,24 @@ function App() {
   };
 
   // =========================================
+  // MODEL SELECTION HANDLER
+  // =========================================
+
+  const handleModelChange = (model: ModelReference) => {
+    const exists = models.some(
+      (availableModel) =>
+        getModelKey(availableModel) === getModelKey(model),
+    );
+
+    if (!exists) return;
+
+    setSelectedModel({
+      providerId: model.providerId,
+      modelId: model.modelId,
+    });
+  };
+
+  // =========================================
   // RENDER
   // =========================================
 
@@ -260,19 +336,19 @@ function App() {
               <span
                 className="status-dot"
                 style={{
-                  background: isOllamaLoading
+                  background: isProviderLoading
                     ? "#EAB308"
-                    : ollamaConnection.connected
+                    : isAnyProviderConnected
                       ? "#22C55E"
                       : "#EF4444",
                 }}
               />
 
-              {isOllamaLoading
-                ? "Checking AI runtime..."
-                : ollamaConnection.connected
-                  ? "Ollama connected"
-                  : "Ollama disconnected"}
+              {isProviderLoading
+                ? "Checking AI providers..."
+                : isAnyProviderConnected
+                  ? `${providerHealth.filter((provider) => provider.status === "connected").length} provider(s) connected`
+                  : "No AI provider connected"}
             </div>
 
             <div className="version-tag">v{version}</div>
@@ -289,15 +365,16 @@ function App() {
           {activeSessionId ? (
             <ChatContainer
               sessionId={activeSessionId}
-              models={ollamaModels}
-              selectedModel={selectedModel}
-              onModelChange={setSelectedModel}
-              disabled={
-                isOllamaLoading ||
-                !ollamaConnection.connected ||
-                ollamaModels.length === 0
-              }
               workspaceId={activeSession?.workspaceId ?? activeWorkspace}
+              models={models}
+              selectedModel={selectedModel}
+              onModelChange={handleModelChange}
+              disabled={
+                isProviderLoading ||
+                !isSelectedProviderConnected ||
+                models.length === 0 ||
+                !selectedModel
+              }
             />
           ) : (
             <div className="welcome-content">
@@ -309,7 +386,9 @@ function App() {
 
               <h1>{currentWorkspace.title}</h1>
 
-              <p className="welcome-description">{currentWorkspace.subtitle}</p>
+              <p className="welcome-description">
+                {currentWorkspace.subtitle}
+              </p>
 
               {activeWorkspace === "general-ai" ? (
                 <div className="suggestion-grid">
@@ -387,17 +466,15 @@ function App() {
                       <span
                         className="model-dot"
                         style={{
-                          background: ollamaConnection.connected
+                          background: isAnyProviderConnected
                             ? "#22C55E"
                             : "#EF4444",
                         }}
                       />
 
-                      {isOllamaLoading
-                        ? "Checking Ollama..."
-                        : ollamaConnection.connected
-                          ? `Ollama · ${ollamaModels.length} models`
-                          : "Local AI · Disconnected"}
+                      {isProviderLoading
+                        ? "Discovering providers..."
+                        : `${providerIds.length} providers · ${models.length} models`}
                     </span>
                   </div>
 
@@ -432,10 +509,10 @@ function App() {
           <button
             type="button"
             className="sidebar-link"
-            onClick={refreshOllamaStatus}
-            disabled={isOllamaLoading}
+            onClick={() => void refreshProviders()}
+            disabled={isProviderLoading}
           >
-            ↻ {isOllamaLoading ? "Checking..." : "Refresh AI connection"}
+            ↻ {isProviderLoading ? "Checking..." : "Refresh AI providers"}
           </button>
 
           <div className="context-card">
@@ -443,34 +520,30 @@ function App() {
 
             <div>
               <strong>
-                {ollamaConnection.connected
-                  ? `Ollama connected${
-                      ollamaConnection.version
-                        ? ` · v${ollamaConnection.version}`
-                        : ""
-                    }`
-                  : isOllamaLoading
-                    ? "Checking Ollama..."
-                    : "Ollama disconnected"}
+                {isProviderLoading
+                  ? "Checking providers..."
+                  : isAnyProviderConnected
+                    ? "AI providers available"
+                    : "No provider connected"}
               </strong>
 
               <span>
-                {isOllamaLoading
-                  ? "Checking local runtime..."
-                  : ollamaConnection.connected
-                    ? `${ollamaModels.length} models available`
-                    : "Start Ollama to connect"}
+                {isProviderLoading
+                  ? "Checking provider connections..."
+                  : `${providerIds.length} registered · ${models.length} models available`}
               </span>
             </div>
           </div>
 
-          {selectedModel && (
+          {selectedModelData && (
             <div className="context-card">
               <div className="context-icon blue-bg">◈</div>
 
               <div>
-                <strong>{selectedModel}</strong>
-                <span>Selected AI model</span>
+                <strong>{selectedModelData.displayName}</strong>
+                <span>
+                  {selectedModelData.providerId} · Selected AI model
+                </span>
               </div>
             </div>
           )}
@@ -511,12 +584,12 @@ function App() {
 
             <span
               className={`system-value ${
-                ollamaConnection.connected ? "online" : "offline"
+                isAnyProviderConnected ? "online" : "offline"
               }`}
             >
-              {isOllamaLoading
+              {isProviderLoading
                 ? "Checking..."
-                : ollamaConnection.connected
+                : isAnyProviderConnected
                   ? "Connected"
                   : "Disconnected"}
             </span>
@@ -535,9 +608,9 @@ function App() {
 
           <p>
             {activeSessionId
-              ? ollamaModels.length > 0
+              ? models.length > 0
                 ? "Your session is ready. Select a model and start your conversation."
-                : "Install an Ollama model to start your AI conversation."
+                : "Connect an AI provider and discover available models."
               : "Create a new session to organize your AI workspace."}
           </p>
         </div>

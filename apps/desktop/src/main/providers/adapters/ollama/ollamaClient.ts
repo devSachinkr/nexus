@@ -12,8 +12,35 @@ export interface OllamaModel {
   digest: string;
 }
 
+export interface OllamaModelDetails {
+  family?: string;
+  families?: string[];
+  architecture?: string;
+  format?: string;
+  parameterSize?: string;
+  quantization?: string;
+  contextLength?: number;
+  capabilities?: string[];
+}
+
 interface OllamaTagsResponse {
   models: OllamaModel[];
+}
+
+interface OllamaShowResponse {
+  modelfile?: string;
+  parameters?: string;
+  template?: string;
+  details?: {
+    parent_model?: string;
+    format?: string;
+    family?: string;
+    families?: string[];
+    parameter_size?: string;
+    quantization_level?: string;
+  };
+  model_info?: Record<string, unknown>;
+  capabilities?: string[];
 }
 
 interface OllamaVersionResponse {
@@ -83,6 +110,27 @@ export class OllamaClient {
     return (await response.json()) as T;
   }
 
+  private async post<T>(
+    endpoint: string,
+    body: Record<string, unknown>,
+  ): Promise<T> {
+    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ollama returned HTTP ${response.status}.`);
+    }
+
+    return (await response.json()) as T;
+  }
+
   async checkHealth(): Promise<ProviderHealth> {
     const checkedAt = Date.now();
     const startTime = Date.now();
@@ -135,6 +183,57 @@ export class OllamaClient {
     }
 
     return response.models;
+  }
+
+  async getModelDetails(
+    model: string,
+  ): Promise<OllamaModelDetails | undefined> {
+    if (!model.trim()) {
+      throw new Error("An AI model must be selected.");
+    }
+
+    try {
+      const response = await this.post<OllamaShowResponse>(
+        "/api/show",
+        { model },
+      );
+
+      const details = response.details;
+      const modelInfo = response.model_info ?? {};
+
+      const contextEntries = Object.entries(modelInfo).filter(
+        ([key, value]) =>
+          key.endsWith(".context_length") &&
+          typeof value === "number" &&
+          Number.isFinite(value),
+      );
+
+      const contextLength =
+        contextEntries.length > 0
+          ? Math.max(
+              ...contextEntries.map(([, value]) => value as number),
+            )
+          : undefined;
+
+      const architecture =
+        typeof modelInfo["general.architecture"] === "string"
+          ? (modelInfo["general.architecture"] as string)
+          : undefined;
+
+      return {
+        family: details?.family,
+        families: details?.families,
+        architecture,
+        format: details?.format,
+        parameterSize: details?.parameter_size,
+        quantization: details?.quantization_level,
+        contextLength,
+      };
+    } catch {
+      // Model details are optional.
+      // Discovery must continue even if /api/show is unavailable.
+      return undefined;
+    }
   }
 
   async streamChat(

@@ -11,6 +11,7 @@ export interface ChatMessage {
   content: string;
   createdAt: number;
   model?: string;
+  providerId?: string;
 }
 
 export interface CreateChatMessageInput {
@@ -18,6 +19,7 @@ export interface CreateChatMessageInput {
   role: ChatRole;
   content: string;
   model?: string;
+  providerId?: string;
 }
 
 function validateMessageInput(input: CreateChatMessageInput): void {
@@ -36,6 +38,15 @@ function validateMessageInput(input: CreateChatMessageInput): void {
   if (input.model !== undefined && typeof input.model !== "string") {
     throw new Error("Invalid model name.");
   }
+
+  if (
+    input.providerId !== undefined &&
+    (typeof input.providerId !== "string" ||
+      !input.providerId.trim() ||
+      input.providerId.length > 128)
+  ) {
+    throw new Error("Invalid provider ID.");
+  }
 }
 
 export function saveMessage(input: CreateChatMessageInput): ChatMessage {
@@ -50,6 +61,7 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
     content: input.content,
     createdAt: Date.now(),
     ...(input.model ? { model: input.model } : {}),
+    ...(input.providerId ? { providerId: input.providerId } : {}),
   };
 
   const statement = database.prepare(`
@@ -59,7 +71,8 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
       role,
       content,
       created_at,
-      model
+      model,
+      provider_id
     )
     VALUES (
       @id,
@@ -67,7 +80,8 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
       @role,
       @content,
       @createdAt,
-      @model
+      @model,
+      @providerId
     )
   `);
 
@@ -78,6 +92,7 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
     content: message.content,
     createdAt: message.createdAt,
     model: message.model ?? null,
+    providerId: message.providerId ?? null,
   });
 
   return message;
@@ -97,7 +112,8 @@ export function getMessagesBySession(sessionId: string): ChatMessage[] {
       role,
       content,
       created_at AS createdAt,
-      model
+      model,
+      provider_id AS providerId
     FROM chat_messages
     WHERE session_id = ?
     ORDER BY created_at ASC, id ASC

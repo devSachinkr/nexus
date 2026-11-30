@@ -1,7 +1,7 @@
 
 import type Database from "better-sqlite3";
 
-const CURRENT_SCHEMA_VERSION = 1;
+const CURRENT_SCHEMA_VERSION = 2;
 
 type Migration = (database: Database.Database) => void;
 
@@ -19,6 +19,13 @@ const migrations: Record<number, Migration> = {
 
       CREATE INDEX IF NOT EXISTS idx_chat_messages_session
       ON chat_messages (session_id, created_at, id);
+    `);
+  },
+
+  2: (database) => {
+    database.exec(`
+      ALTER TABLE chat_messages
+      ADD COLUMN provider_id TEXT;
     `);
   },
 };

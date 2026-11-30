@@ -84,6 +84,7 @@ declare global {
     role: "user" | "assistant";
     content: string;
     createdAt: number;
+    providerId?: string;
     model?: string;
   }
 
@@ -91,6 +92,7 @@ declare global {
     sessionId: string;
     role: "user" | "assistant";
     content: string;
+    providerId?: string;
     model?: string;
   }
 
