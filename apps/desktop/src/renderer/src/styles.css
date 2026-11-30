@@ -2807,3 +2807,22 @@ body,
   background: var(--accent-color, #10b981);
 }
 
+/* Viewport-safe Model Hub portal */
+.nexus-model-picker__menu--portal {
+  position: fixed !important;
+  box-sizing: border-box;
+  min-height: 0;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: #51445f #17161e;
+  isolation: isolate;
+}
+
+.nexus-model-picker__menu--portal::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nexus-model-picker__menu--portal::-webkit-scrollbar-thumb {
+  background: #51445f;
+  border-radius: 8px;
+}

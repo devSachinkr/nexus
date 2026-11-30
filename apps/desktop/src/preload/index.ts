@@ -32,22 +32,91 @@ interface StreamErrorEvent {
   error: string;
   cancelled: boolean;
 }
+interface ModelReference {
+  providerId: string;
+  modelId: string;
+}
+
+interface ModelPullRequest {
+  operationId: string;
+  model: ModelReference;
+}
+
+interface ModelPullCancellationRequest {
+  operationId: string;
+  model: ModelReference;
+}
+
+interface ModelDeleteRequest {
+  model: ModelReference;
+}
+
+interface ModelLifecycleCapabilities {
+  pull: "supported" | "unsupported" | "unknown";
+  cancelPull: "supported" | "unsupported" | "unknown";
+  delete: "supported" | "unsupported" | "unknown";
+}
+
+interface ModelPullProgress {
+  operationId: string;
+  model: ModelReference;
+  status:
+    | "starting"
+    | "downloading"
+    | "verifying"
+    | "completed"
+    | "failed"
+    | "cancelled";
+  completedBytes?: number;
+  totalBytes?: number;
+  statusMessage?: string;
+  error?: string;
+}
 
 const nexusAPI = {
   getAppVersion: (): Promise<string> =>
     ipcRenderer.invoke("app:get-version"),
 
-  providers: {
-    list: () =>
-      ipcRenderer.invoke("providers:list"),
+   providers: {
+  list: () =>
+    ipcRenderer.invoke("providers:list"),
 
-    checkHealth: (providerId: string) =>
-      ipcRenderer.invoke("providers:check-health", providerId),
+  checkHealth: (providerId: string) =>
+    ipcRenderer.invoke("providers:check-health", providerId),
 
-    getModels: (providerId: string) =>
-      ipcRenderer.invoke("providers:get-models", providerId),
+  getModels: (providerId: string) =>
+    ipcRenderer.invoke("providers:get-models", providerId),
+
+  getLifecycleCapabilities: (providerId: string) =>
+    ipcRenderer.invoke(
+      "providers:get-lifecycle-capabilities",
+      providerId,
+    ),
+
+  pullModel: (request: ModelPullRequest) =>
+    ipcRenderer.invoke("providers:pull-model", request),
+
+  cancelPull: (request: ModelPullCancellationRequest) =>
+    ipcRenderer.invoke("providers:cancel-pull", request),
+
+  deleteModel: (request: ModelDeleteRequest) =>
+    ipcRenderer.invoke("providers:delete-model", request),
+
+  onPullProgress: (
+    callback: (progress: ModelPullProgress) => void,
+  ): (() => void) => {
+    const listener = (
+      _event: Electron.IpcRendererEvent,
+      payload: ModelPullProgress,
+    ) => callback(payload);
+
+    ipcRenderer.on("providers:pull-progress", listener);
+
+    return () => {
+      ipcRenderer.removeListener("providers:pull-progress", listener);
+    };
   },
-
+},
   ollama: {
     checkConnection: () =>
       ipcRenderer.invoke("ollama:check-connection"),

@@ -1,5 +1,5 @@
-
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -7,12 +7,27 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-
+import { createPortal } from "react-dom";
 import type { AIModel } from "../../../../main/providers/core/types";
 import type { ModelReference } from "../../types/model";
 import { getModelKey } from "../../types/model";
 
 import "../../styles/globals.css";
+
+interface ActiveModelPull {
+  operationId: string;
+  model: ModelReference;
+}
+
+function formatBytes(bytes?: number): string {
+  if (bytes === undefined || !Number.isFinite(bytes) || bytes < 0) {
+    return "Unknown";
+  }
+
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+  return `${bytes.toLocaleString()} bytes`;
+}
 
 type CapabilityFilter =
   | "all"
@@ -39,6 +54,8 @@ interface ChatComposerProps {
   onStop: () => void;
   isGenerating: boolean;
   disabled?: boolean;
+  onModelsRefresh: () => Promise<void>;
+  providerIds: string[];
 }
 
 const capabilityLabels: Record<string, string> = {
@@ -96,6 +113,8 @@ export default function ChatComposer({
   onStop,
   isGenerating,
   disabled = false,
+  onModelsRefresh,
+  providerIds,
 }: ChatComposerProps) {
   const [message, setMessage] = useState("");
   const [isSending, setIsSending] = useState(false);
@@ -109,11 +128,113 @@ export default function ChatComposer({
     useState<CapabilityFilter>("all");
   const [modelSort, setModelSort] = useState<ModelSort>("name");
 
-  const [activeFilterMenu, setActiveFilterMenu] =
-    useState<FilterMenu>(null);
+  const [activeFilterMenu, setActiveFilterMenu] = useState<FilterMenu>(null);
 
+  // Model lifecycle state
+  const [installProviderId, setInstallProviderId] = useState("");
+  const [installModelId, setInstallModelId] = useState("");
+  const [lifecycleCapabilities, setLifecycleCapabilities] = useState<
+    Record<string, ModelLifecycleCapabilities>
+  >({});
+  const [activePull, setActivePull] = useState<ActiveModelPull | null>(null);
+  const [pullProgress, setPullProgress] = useState<ModelPullProgress | null>(
+    null,
+  );
+  const [lifecycleError, setLifecycleError] = useState<string | null>(null);
+  const [isPulling, setIsPulling] = useState(false);
+  const [isCancellingPull, setIsCancellingPull] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [modelPendingDelete, setModelPendingDelete] = useState<AIModel | null>(
+    null,
+  );
   const modelPickerRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const modelMenuRef = useRef<HTMLDivElement>(null);
+
+  const [modelMenuStyle, setModelMenuStyle] = useState<React.CSSProperties>({
+    position: "fixed",
+    top: 12,
+    bottom: "auto",
+    left: 12,
+    right: "auto",
+    transform: "none",
+    width: 520,
+    maxWidth: "calc(100vw - 24px)",
+    maxHeight: "calc(100vh - 24px)",
+    overflowY: "auto",
+    zIndex: 9999,
+  });
+
+
+  // Keep the portalled Model Hub inside the visible application viewport.
+  useEffect(() => {
+    if (!isModelPickerOpen) return;
+
+    const updatePosition = () => {
+      const trigger = modelPickerRef.current?.getBoundingClientRect();
+      const menu = modelMenuRef.current;
+      if (!trigger || !menu) return;
+
+      const viewportPadding = 12;
+      const viewportWidth = document.documentElement.clientWidth;
+      const viewportHeight = document.documentElement.clientHeight;
+      const availableHeight = Math.max(180, viewportHeight - viewportPadding * 2);
+      const width = Math.min(520, viewportWidth - viewportPadding * 2);
+
+      const left = Math.max(
+        viewportPadding,
+        Math.min(trigger.left, viewportWidth - width - viewportPadding),
+      );
+
+      // Read the full content height, then constrain it to the viewport.
+      const menuHeight = Math.min(menu.scrollHeight, availableHeight);
+      const spaceAbove = trigger.top - viewportPadding;
+      const spaceBelow = viewportHeight - trigger.bottom - viewportPadding;
+
+      const openAbove = spaceAbove >= Math.min(menuHeight, 320) || spaceAbove >= spaceBelow;
+      const top = openAbove
+        ? Math.max(viewportPadding, trigger.bottom - menuHeight - 14)
+        : Math.min(trigger.bottom + 14, viewportHeight - menuHeight - viewportPadding);
+
+      setModelMenuStyle({
+        position: "fixed",
+        top,
+        bottom: "auto",
+        left,
+        right: "auto",
+        transform: "none",
+        width,
+        maxWidth: `calc(100vw - ${viewportPadding * 2}px)`,
+        maxHeight: availableHeight,
+        overflowY: "auto",
+        overflowX: "hidden",
+        boxSizing: "border-box",
+        zIndex: 99999,
+      });
+    };
+
+    // Run after the portal has mounted, then keep it aligned on viewport changes.
+    const frame = requestAnimationFrame(updatePosition);
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+
+    return () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [
+    isModelPickerOpen,
+    detailsModel,
+    models.length,
+    modelSearch,
+    providerFilter,
+    capabilityFilter,
+    modelSort,
+    activeFilterMenu,
+    pullProgress?.completedBytes,
+    lifecycleError,
+  ]);
 
   const canSend =
     message.trim().length > 0 &&
@@ -124,14 +245,18 @@ export default function ChatComposer({
     !disabled;
 
   const selectedModelData = selectedModel
-    ? models.find(
-        (model) => getModelKey(model) === getModelKey(selectedModel),
-      )
+    ? models.find((model) => getModelKey(model) === getModelKey(selectedModel))
     : undefined;
 
   const providers = useMemo(
-    () => [...new Set(models.map((model) => model.providerId))].sort(),
-    [models],
+    () =>
+      [
+        ...new Set([
+          ...providerIds,
+          ...models.map((model) => model.providerId),
+        ]),
+      ].sort(),
+    [providerIds, models],
   );
 
   const filteredModels = useMemo(() => {
@@ -144,8 +269,7 @@ export default function ChatComposer({
         model.providerId.toLowerCase().includes(search);
 
       const matchesProvider =
-        providerFilter === "all" ||
-        model.providerId === providerFilter;
+        providerFilter === "all" || model.providerId === providerFilter;
 
       const matchesCapability =
         capabilityFilter === "all" ||
@@ -163,22 +287,13 @@ export default function ChatComposer({
           );
 
         case "size":
-          return (
-            (b.metadata?.sizeBytes ?? -1) -
-            (a.metadata?.sizeBytes ?? -1)
-          );
+          return (b.metadata?.sizeBytes ?? -1) - (a.metadata?.sizeBytes ?? -1);
 
         default:
           return a.displayName.localeCompare(b.displayName);
       }
     });
-  }, [
-    models,
-    modelSearch,
-    providerFilter,
-    capabilityFilter,
-    modelSort,
-  ]);
+  }, [models, modelSearch, providerFilter, capabilityFilter, modelSort]);
 
   const activeFilterCount = [
     providerFilter !== "all",
@@ -192,7 +307,7 @@ export default function ChatComposer({
     capabilityFilter !== "all" ||
     modelSort !== "name";
 
-  const canChangeModel = models.length > 0 && !isGenerating && !disabled;
+  const canChangeModel = !isGenerating;
 
   const providerOptions: FilterOption[] = [
     { value: "all", label: "All providers", icon: "◈" },
@@ -230,7 +345,7 @@ export default function ChatComposer({
   };
 
   const handleFilterMenuToggle = (menu: Exclude<FilterMenu, null>) => {
-    setActiveFilterMenu((current) => current === menu ? null : menu);
+    setActiveFilterMenu((current) => (current === menu ? null : menu));
   };
 
   const renderFilterDropdown = (
@@ -241,16 +356,9 @@ export default function ChatComposer({
     onSelect: (value: string) => void,
   ) => {
     const isOpen = activeFilterMenu === id;
-    const selectedOption = options.find(
-      (option) => option.value === value,
-    );
-
+    const selectedOption = options.find((option) => option.value === value);
     return (
-      <div
-        className={`nexus-filter-dropdown ${
-          isOpen ? "is-open" : ""
-        }`}
-      >
+      <div className={`nexus-filter-dropdown ${isOpen ? "is-open" : ""}`}>
         <button
           type="button"
           className="nexus-filter-dropdown__trigger"
@@ -259,9 +367,7 @@ export default function ChatComposer({
           aria-expanded={isOpen}
         >
           <span className="nexus-filter-dropdown__label">
-            <span className="nexus-filter-dropdown__eyebrow">
-              {label}
-            </span>
+            <span className="nexus-filter-dropdown__eyebrow">{label}</span>
 
             <span className="nexus-filter-dropdown__value">
               {selectedOption?.label ?? "Select"}
@@ -321,9 +427,7 @@ export default function ChatComposer({
                   </span>
 
                   {isSelected && (
-                    <span className="nexus-filter-dropdown__selected">
-                      ✓
-                    </span>
+                    <span className="nexus-filter-dropdown__selected">✓</span>
                   )}
                 </button>
               );
@@ -334,13 +438,144 @@ export default function ChatComposer({
     );
   };
 
+  // =========================================
+  // MODEL LIFECYCLE MANAGEMENT
+  // =========================================
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const loadCapabilities = async () => {
+      const entries = await Promise.all(
+        providerIds.map(async (providerId) => {
+          try {
+            const capabilities =
+              await window.nexus.providers.getLifecycleCapabilities(providerId);
+            return [providerId, capabilities] as const;
+          } catch {
+            return [providerId, null] as const;
+          }
+        }),
+      );
+
+      if (cancelled) return;
+
+      const nextCapabilities: Record<string, ModelLifecycleCapabilities> = {};
+      for (const [providerId, capabilities] of entries) {
+        if (capabilities) nextCapabilities[providerId] = capabilities;
+      }
+      setLifecycleCapabilities(nextCapabilities);
+      setInstallProviderId((current) =>
+        current && providerIds.includes(current)
+          ? current
+          : (providerIds[0] ?? ""),
+      );
+    };
+
+    void loadCapabilities();
+    return () => {
+      cancelled = true;
+    };
+  }, [providerIds]);
+
+  const handleInstallModel = useCallback(async () => {
+    const providerId = installProviderId.trim();
+    const modelId = installModelId.trim();
+    if (!providerId || !modelId || isPulling) return;
+
+    const capabilities = lifecycleCapabilities[providerId];
+    if (capabilities?.pull !== "supported") {
+      setLifecycleError(
+        "Model installation is not supported by this provider.",
+      );
+      return;
+    }
+
+    const operationId = crypto.randomUUID();
+    const model: ModelReference = { providerId, modelId };
+    const request = { operationId, model };
+
+    setLifecycleError(null);
+    setIsPulling(true);
+    setActivePull({ operationId, model });
+    setPullProgress(null);
+
+    const unsubscribe = window.nexus.providers.onPullProgress((progress) => {
+      if (progress.operationId === operationId) setPullProgress(progress);
+    });
+
+    try {
+      await window.nexus.providers.pullModel(request);
+      await onModelsRefresh();
+      setInstallModelId("");
+    } catch (error) {
+      setLifecycleError(
+        error instanceof Error ? error.message : "Model installation failed.",
+      );
+    } finally {
+      unsubscribe();
+      setActivePull(null);
+      setPullProgress(null);
+      setIsPulling(false);
+      setIsCancellingPull(false);
+    }
+  }, [
+    installProviderId,
+    installModelId,
+    isPulling,
+    lifecycleCapabilities,
+    onModelsRefresh,
+  ]);
+
+  const handleCancelPull = useCallback(async () => {
+    if (!activePull || isCancellingPull) return;
+    setIsCancellingPull(true);
+    try {
+      await window.nexus.providers.cancelPull(activePull);
+    } catch (error) {
+      setLifecycleError(
+        error instanceof Error ? error.message : "Unable to cancel download.",
+      );
+      setIsCancellingPull(false);
+    }
+  }, [activePull, isCancellingPull]);
+
+  const handleDeleteModel = useCallback(async () => {
+    if (!modelPendingDelete || isDeleting) return;
+    const model: ModelReference = {
+      providerId: modelPendingDelete.providerId,
+      modelId: modelPendingDelete.modelId,
+    };
+    if (lifecycleCapabilities[model.providerId]?.delete !== "supported") {
+      setLifecycleError("Model deletion is not supported by this provider.");
+      return;
+    }
+
+    setIsDeleting(true);
+    setLifecycleError(null);
+    try {
+      await window.nexus.providers.deleteModel({ model });
+      setModelPendingDelete(null);
+      setDetailsModel(null);
+      await onModelsRefresh();
+    } catch (error) {
+      setLifecycleError(
+        error instanceof Error ? error.message : "Model deletion failed.",
+      );
+    } finally {
+      setIsDeleting(false);
+    }
+  }, [modelPendingDelete, isDeleting, lifecycleCapabilities, onModelsRefresh]);
+
   // CLOSE PICKER ON OUTSIDE CLICK
 
   useEffect(() => {
     const handleOutsideClick = (event: MouseEvent) => {
+      const target = event.target as Node;
+
       if (
-        modelPickerRef.current &&
-        !modelPickerRef.current.contains(event.target as Node)
+        !modelPickerRef.current?.contains(target) &&
+        !modelMenuRef.current?.contains(target)
       ) {
         setIsModelPickerOpen(false);
         setModelSearch("");
@@ -369,7 +604,7 @@ export default function ChatComposer({
   // MODEL PICKER
 
   const toggleModelPicker = () => {
-    if (!canChangeModel) return;
+    if (isGenerating) return;
 
     setIsModelPickerOpen((previous) => !previous);
     setModelSearch("");
@@ -394,9 +629,7 @@ export default function ChatComposer({
     setDetailsModel(model);
   };
 
-  const handlePickerKeyDown = (
-    event: KeyboardEvent<HTMLDivElement>,
-  ) => {
+  const handlePickerKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       if (activeFilterMenu) {
         setActiveFilterMenu(null);
@@ -484,7 +717,7 @@ export default function ChatComposer({
 
             <span className="nexus-model-picker__trigger-name">
               {selectedModelData?.displayName ??
-                (hasModels ? "Select model" : "No models available")}
+                (hasModels ? "Select model" : "Install a model")}
             </span>
 
             <svg
@@ -503,346 +736,643 @@ export default function ChatComposer({
             </svg>
           </button>
 
-          {isModelPickerOpen && (
-            <div className="nexus-model-picker__menu">
-              {!detailsModel ? (
-                <>
-                  <div className="nexus-model-picker__header">
-                    <div>
-                      <span className="nexus-model-picker__eyebrow">
-                        NEXUS MODEL HUB
+          {isModelPickerOpen &&
+            createPortal(
+              <div
+                ref={modelMenuRef}
+                className="nexus-model-picker__menu nexus-model-picker__menu--portal"
+                style={modelMenuStyle}
+                onKeyDown={handlePickerKeyDown}
+              >
+                {!detailsModel ? (
+                  <>
+                    <div className="nexus-model-picker__header">
+                      <div>
+                        <span className="nexus-model-picker__eyebrow">
+                          NEXUS MODEL HUB
+                        </span>
+                        <h3>Select a model</h3>
+                      </div>
+
+                      <span className="nexus-model-picker__count">
+                        {filteredModels.length} / {models.length} models
                       </span>
-                      <h3>Select a model</h3>
                     </div>
 
-                    <span className="nexus-model-picker__count">
-                      {filteredModels.length} / {models.length} models
-                    </span>
-                  </div>
-
-                  <div className="nexus-model-picker__search">
-                    <svg
-                      viewBox="0 0 20 20"
-                      fill="none"
-                      aria-hidden="true"
+                    <section
+                      className="nexus-model-lifecycle"
+                      style={{
+                        margin: "0 14px 14px",
+                        padding: 12,
+                        border: "1px solid #34313f",
+                        borderRadius: 10,
+                        background: "#100f15",
+                      }}
                     >
-                      <circle
-                        cx="8.8"
-                        cy="8.8"
-                        r="5.8"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                      />
-                      <path
-                        d="m13.2 13.2 4 4"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                      />
-                    </svg>
-
-                    <input
-                      ref={searchInputRef}
-                      type="text"
-                      value={modelSearch}
-                      onChange={(event) => setModelSearch(event.target.value)}
-                      placeholder="Search models or providers..."
-                      aria-label="Search models"
-                    />
-
-                    {modelSearch && (
-                      <button
-                        type="button"
-                        className="nexus-model-picker__clear"
-                        onClick={() => setModelSearch("")}
-                        aria-label="Clear search"
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "space-between",
+                          gap: 8,
+                          marginBottom: 10,
+                        }}
                       >
-                        ×
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="nexus-model-picker__filters">
-                    {renderFilterDropdown(
-                      "provider",
-                      "01 / PROVIDER",
-                      providerFilter,
-                      providerOptions,
-                      setProviderFilter,
-                    )}
-
-                    {renderFilterDropdown(
-                      "capability",
-                      "02 / CAPABILITY",
-                      capabilityFilter,
-                      capabilityOptions,
-                      (value) =>
-                        setCapabilityFilter(value as CapabilityFilter),
-                    )}
-
-                    {renderFilterDropdown(
-                      "sort",
-                      "03 / SORT PROTOCOL",
-                      modelSort,
-                      sortOptions,
-                      (value) => setModelSort(value as ModelSort),
-                    )}
-                  </div>
-
-                  {hasActiveFilters && (
-                    <div className="nexus-model-picker__filter-summary">
-                      <span>
-                        {filteredModels.length} matching models
-                        {activeFilterCount > 0
-                          ? ` · ${activeFilterCount} active filters`
-                          : ""}
-                      </span>
-
-                      <button type="button" onClick={clearFilters}>
-                        Reset filters ↺
-                      </button>
-                    </div>
-                  )}
-
-                  <div
-                    className="nexus-model-picker__list"
-                    role="listbox"
-                    aria-label="Available AI models"
-                  >
-                    {filteredModels.length > 0 ? (
-                      filteredModels.map((model) => {
-                        const isSelected =
-                          selectedModel !== null &&
-                          getModelKey(model) ===
-                            getModelKey(selectedModel);
-
-                        return (
-                          <div
-                            className="nexus-model-picker__row"
-                            key={getModelKey(model)}
-                          >
-                            <button
-                              type="button"
-                              className={`nexus-model-picker__option ${
-                                isSelected ? "is-selected" : ""
-                              }`}
-                              role="option"
-                              aria-selected={isSelected}
-                              onClick={() => handleModelSelect(model)}
-                            >
-                              <span className="nexus-model-picker__model-icon">
-                                ◈
-                              </span>
-
-                              <span className="nexus-model-picker__model-info">
-                                <span className="nexus-model-picker__model-name">
-                                  {model.displayName}
-                                </span>
-
-                                <span className="nexus-model-picker__provider">
-                                  <span className="nexus-model-picker__provider-dot" />
-                                  {model.providerId}
-                                </span>
-                              </span>
-
-                              {isSelected && (
-                                <svg
-                                  className="nexus-model-picker__check"
-                                  viewBox="0 0 20 20"
-                                  fill="none"
-                                  aria-hidden="true"
-                                >
-                                  <path
-                                    d="m4 10 4 4 8-8"
-                                    stroke="currentColor"
-                                    strokeWidth="2"
-                                    strokeLinecap="round"
-                                    strokeLinejoin="round"
-                                  />
-                                </svg>
-                              )}
-                            </button>
-
-                            <button
-                              type="button"
-                              className="nexus-model-picker__info"
-                              onClick={() => handleShowDetails(model)}
-                              aria-label={`View details for ${model.displayName}`}
-                              title="Model details"
-                            >
-                              <span aria-hidden="true">ⓘ</span>
-                            </button>
-                          </div>
-                        );
-                      })
-                    ) : (
-                      <div className="nexus-model-picker__empty">
-                        <span>⌕</span>
-                        <strong>No models found</strong>
-                        <p>
-                          Try changing your search or clearing the filters.
-                        </p>
-
-                        {hasActiveFilters && (
-                          <button type="button" onClick={clearFilters}>
-                            Clear all filters
-                          </button>
+                        <strong style={{ color: "#f4f1fa", fontSize: 12 }}>
+                          Install a model
+                        </strong>
+                        <span style={{ color: "#a78bfa", fontSize: 10 }}>
+                          PROVIDER DOWNLOAD
+                        </span>
+                      </div>
+                      <select
+                        value={installProviderId}
+                        onChange={(event) =>
+                          setInstallProviderId(event.target.value)
+                        }
+                        disabled={isPulling || providerIds.length === 0}
+                        aria-label="Installation provider"
+                        style={{
+                          width: "100%",
+                          marginBottom: 8,
+                          padding: "9px 10px",
+                          color: "#f4f1fa",
+                          background: "#17161e",
+                          border: "1px solid #34313f",
+                          borderRadius: 7,
+                        }}
+                      >
+                        {providerIds.length === 0 && (
+                          <option value="">No providers registered</option>
                         )}
+                        {providerIds.map((providerId) => (
+                          <option key={providerId} value={providerId}>
+                            {providerId}
+                          </option>
+                        ))}
+                      </select>
+                      <div style={{ display: "flex", gap: 8 }}>
+                        <input
+                          value={installModelId}
+                          onChange={(event) =>
+                            setInstallModelId(event.target.value)
+                          }
+                          onKeyDown={(event) => {
+                            if (event.key === "Enter") {
+                              event.preventDefault();
+                              void handleInstallModel();
+                            }
+                          }}
+                          placeholder={
+                            installProviderId === "ollama"
+                              ? "e.g. qwen2.5:3b"
+                              : "Enter provider model ID"
+                          }
+                          aria-label="Model name or tag"
+                          disabled={isPulling || !installProviderId}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: "9px 10px",
+                            color: "#f4f1fa",
+                            background: "#17161e",
+                            border: "1px solid #34313f",
+                            borderRadius: 7,
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => void handleInstallModel()}
+                          disabled={
+                            isPulling ||
+                            !installModelId.trim() ||
+                            !installProviderId ||
+                            lifecycleCapabilities[installProviderId]?.pull !==
+                              "supported"
+                          }
+                          style={{
+                            padding: "0 12px",
+                            color: "white",
+                            background: "#6d4aff",
+                            border: 0,
+                            borderRadius: 7,
+                            cursor: "pointer",
+                            opacity: isPulling ? 0.6 : 1,
+                          }}
+                        >
+                          {isPulling ? "Installing…" : "Install"}
+                        </button>
                       </div>
-                    )}
-                  </div>
-
-                  <div className="nexus-model-picker__footer">
-                    <span>Models managed by NEXUS</span>
-
-                    <span className="nexus-model-picker__footer-brand">
-                      N <span>MODEL HUB</span>
-                    </span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div className="nexus-model-details__header">
-                    <button
-                      type="button"
-                      className="nexus-model-details__back"
-                      onClick={() => setDetailsModel(null)}
-                    >
-                      ← Back to models
-                    </button>
-
-                    <span className="nexus-model-picker__eyebrow">
-                      MODEL INFORMATION
-                    </span>
-
-                    <h3>{detailsModel.displayName}</h3>
-
-                    <span className="nexus-model-details__provider">
-                      {detailsModel.providerId} · {detailsModel.modelId}
-                    </span>
-                  </div>
-
-                  <div className="nexus-model-details__content">
-                    <section className="nexus-model-details__section">
-                      <h4>Model metadata</h4>
-
-                      <div className="nexus-model-details__grid">
-                        <div className="nexus-model-details__item">
-                          <span>Family</span>
-                          <strong>
-                            {detailsModel.metadata?.family ?? "Unknown"}
-                          </strong>
-                        </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Architecture</span>
-                          <strong>
-                            {detailsModel.metadata?.architecture ?? "Unknown"}
-                          </strong>
-                        </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Parameters</span>
-                          <strong>
-                            {detailsModel.metadata?.parameterSize ?? "Unknown"}
-                          </strong>
-                        </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Quantization</span>
-                          <strong>
-                            {detailsModel.metadata?.quantization ?? "Unknown"}
-                          </strong>
-                        </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Format</span>
-                          <strong>
-                            {detailsModel.metadata?.format ?? "Unknown"}
-                          </strong>
-                        </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Context length</span>
-                          <strong>
-                            {detailsModel.metadata?.contextLength !== undefined
-                              ? detailsModel.metadata.contextLength.toLocaleString()
-                              : "Unknown"}
-                          </strong>
-                        </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Model size</span>
-                          <strong>
-                            {formatModelSize(
-                              detailsModel.metadata?.sizeBytes,
+                      {isPulling && pullProgress && (
+                        <div style={{ marginTop: 10 }}>
+                          <div
+                            style={{
+                              display: "flex",
+                              justifyContent: "space-between",
+                              gap: 8,
+                              color: "#c9c5d3",
+                              fontSize: 10,
+                              marginBottom: 6,
+                            }}
+                          >
+                            <span>
+                              {pullProgress.statusMessage ||
+                                pullProgress.status}
+                            </span>
+                            <span>
+                              {pullProgress.totalBytes &&
+                              pullProgress.completedBytes !== undefined
+                                ? `${Math.min(100, Math.round((pullProgress.completedBytes / pullProgress.totalBytes) * 100))}%`
+                                : formatBytes(pullProgress.completedBytes)}
+                            </span>
+                          </div>
+                          {pullProgress.totalBytes &&
+                            pullProgress.completedBytes !== undefined && (
+                              <div
+                                style={{
+                                  height: 5,
+                                  overflow: "hidden",
+                                  background: "#34313f",
+                                  borderRadius: 10,
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: `${Math.min(100, Math.max(0, (pullProgress.completedBytes / pullProgress.totalBytes) * 100))}%`,
+                                    height: "100%",
+                                    background: "#8b5cf6",
+                                  }}
+                                />
+                              </div>
                             )}
-                          </strong>
+                          <div
+                            style={{
+                              color: "#858191",
+                              fontSize: 10,
+                              marginTop: 5,
+                            }}
+                          >
+                            {formatBytes(pullProgress.completedBytes)} /{" "}
+                            {formatBytes(pullProgress.totalBytes)}
+                          </div>
                         </div>
-
-                        <div className="nexus-model-details__item">
-                          <span>Last modified</span>
-                          <strong>
-                            {formatDate(detailsModel.metadata?.modifiedAt)}
-                          </strong>
-                        </div>
-                      </div>
-
-                      {detailsModel.metadata?.digest && (
-                        <div className="nexus-model-details__digest">
-                          <span>Digest</span>
-                          <code>{detailsModel.metadata.digest}</code>
-                        </div>
+                      )}
+                      {isPulling && (
+                        <button
+                          type="button"
+                          onClick={() => void handleCancelPull()}
+                          disabled={isCancellingPull}
+                          style={{
+                            marginTop: 9,
+                            padding: "6px 10px",
+                            color: "#fca5a5",
+                            background: "transparent",
+                            border: "1px solid #713b46",
+                            borderRadius: 7,
+                            cursor: "pointer",
+                          }}
+                        >
+                          {isCancellingPull ? "Cancelling…" : "Cancel download"}
+                        </button>
+                      )}
+                      {lifecycleError && (
+                        <p
+                          role="alert"
+                          style={{
+                            color: "#fca5a5",
+                            fontSize: 11,
+                            margin: "9px 0 0",
+                          }}
+                        >
+                          {lifecycleError}
+                        </p>
                       )}
                     </section>
 
-                    <section className="nexus-model-details__section">
-                      <h4>Capabilities</h4>
+                    <div className="nexus-model-picker__search">
+                      <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                        <circle
+                          cx="8.8"
+                          cy="8.8"
+                          r="5.8"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                        />
+                        <path
+                          d="m13.2 13.2 4 4"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
 
-                      <div className="nexus-model-details__capabilities">
-                        {Object.entries(capabilityLabels).map(
-                          ([key, label]) => {
-                            const status =
-                              detailsModel.capabilities[
-                                key as keyof typeof detailsModel.capabilities
-                              ];
+                      <input
+                        ref={searchInputRef}
+                        type="text"
+                        value={modelSearch}
+                        onChange={(event) => setModelSearch(event.target.value)}
+                        placeholder="Search models or providers..."
+                        aria-label="Search models"
+                      />
 
-                            return (
-                              <div
-                                className="nexus-model-details__capability"
-                                key={key}
-                              >
-                                <span>{label}</span>
+                      {modelSearch && (
+                        <button
+                          type="button"
+                          className="nexus-model-picker__clear"
+                          onClick={() => setModelSearch("")}
+                          aria-label="Clear search"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
 
-                                <span
-                                  className={`nexus-model-details__status is-${status ?? "unknown"}`}
-                                >
-                                  {formatCapabilityStatus(status)}
-                                </span>
-                              </div>
-                            );
-                          },
-                        )}
+                    <div className="nexus-model-picker__filters">
+                      {renderFilterDropdown(
+                        "provider",
+                        "01 / PROVIDER",
+                        providerFilter,
+                        providerOptions,
+                        setProviderFilter,
+                      )}
+
+                      {renderFilterDropdown(
+                        "capability",
+                        "02 / CAPABILITY",
+                        capabilityFilter,
+                        capabilityOptions,
+                        (value) =>
+                          setCapabilityFilter(value as CapabilityFilter),
+                      )}
+
+                      {renderFilterDropdown(
+                        "sort",
+                        "03 / SORT PROTOCOL",
+                        modelSort,
+                        sortOptions,
+                        (value) => setModelSort(value as ModelSort),
+                      )}
+                    </div>
+
+                    {hasActiveFilters && (
+                      <div className="nexus-model-picker__filter-summary">
+                        <span>
+                          {filteredModels.length} matching models
+                          {activeFilterCount > 0
+                            ? ` · ${activeFilterCount} active filters`
+                            : ""}
+                        </span>
+
+                        <button type="button" onClick={clearFilters}>
+                          Reset filters ↺
+                        </button>
                       </div>
-                    </section>
-                  </div>
+                    )}
 
-                  <div className="nexus-model-details__footer">
-                    <span>
-                      Information provided by {detailsModel.providerId}
-                    </span>
-
-                    <button
-                      type="button"
-                      onClick={() => handleModelSelect(detailsModel)}
+                    <div
+                      className="nexus-model-picker__list"
+                      role="listbox"
+                      aria-label="Available AI models"
                     >
-                      Select this model
-                    </button>
+                      {filteredModels.length > 0 ? (
+                        filteredModels.map((model) => {
+                          const isSelected =
+                            selectedModel !== null &&
+                            getModelKey(model) === getModelKey(selectedModel);
+
+                          return (
+                            <div
+                              className="nexus-model-picker__row"
+                              key={getModelKey(model)}
+                            >
+                              <button
+                                type="button"
+                                className={`nexus-model-picker__option ${
+                                  isSelected ? "is-selected" : ""
+                                }`}
+                                role="option"
+                                aria-selected={isSelected}
+                                onClick={() => handleModelSelect(model)}
+                              >
+                                <span className="nexus-model-picker__model-icon">
+                                  ◈
+                                </span>
+
+                                <span className="nexus-model-picker__model-info">
+                                  <span className="nexus-model-picker__model-name">
+                                    {model.displayName}
+                                  </span>
+
+                                  <span className="nexus-model-picker__provider">
+                                    <span className="nexus-model-picker__provider-dot" />
+                                    {model.providerId}
+                                  </span>
+                                </span>
+
+                                {isSelected && (
+                                  <svg
+                                    className="nexus-model-picker__check"
+                                    viewBox="0 0 20 20"
+                                    fill="none"
+                                    aria-hidden="true"
+                                  >
+                                    <path
+                                      d="m4 10 4 4 8-8"
+                                      stroke="currentColor"
+                                      strokeWidth="2"
+                                      strokeLinecap="round"
+                                      strokeLinejoin="round"
+                                    />
+                                  </svg>
+                                )}
+                              </button>
+
+                              <button
+                                type="button"
+                                className="nexus-model-picker__info"
+                                onClick={() => handleShowDetails(model)}
+                                aria-label={`View details for ${model.displayName}`}
+                                title="Model details"
+                              >
+                                <span aria-hidden="true">ⓘ</span>
+                              </button>
+                            </div>
+                          );
+                        })
+                      ) : (
+                        <div className="nexus-model-picker__empty">
+                          <span>⌕</span>
+                          <strong>No models found</strong>
+                          <p>
+                            Try changing your search or clearing the filters.
+                          </p>
+
+                          {hasActiveFilters && (
+                            <button type="button" onClick={clearFilters}>
+                              Clear all filters
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="nexus-model-picker__footer">
+                      <span>Models managed by NEXUS</span>
+
+                      <span className="nexus-model-picker__footer-brand">
+                        N <span>MODEL HUB</span>
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="nexus-model-details__header">
+                      <button
+                        type="button"
+                        className="nexus-model-details__back"
+                        onClick={() => setDetailsModel(null)}
+                      >
+                        ← Back to models
+                      </button>
+
+                      <span className="nexus-model-picker__eyebrow">
+                        MODEL INFORMATION
+                      </span>
+
+                      <h3>{detailsModel.displayName}</h3>
+
+                      <span className="nexus-model-details__provider">
+                        {detailsModel.providerId} · {detailsModel.modelId}
+                      </span>
+                    </div>
+
+                    <div className="nexus-model-details__content">
+                      <section className="nexus-model-details__section">
+                        <h4>Model metadata</h4>
+
+                        <div className="nexus-model-details__grid">
+                          <div className="nexus-model-details__item">
+                            <span>Family</span>
+                            <strong>
+                              {detailsModel.metadata?.family ?? "Unknown"}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Architecture</span>
+                            <strong>
+                              {detailsModel.metadata?.architecture ?? "Unknown"}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Parameters</span>
+                            <strong>
+                              {detailsModel.metadata?.parameterSize ??
+                                "Unknown"}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Quantization</span>
+                            <strong>
+                              {detailsModel.metadata?.quantization ?? "Unknown"}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Format</span>
+                            <strong>
+                              {detailsModel.metadata?.format ?? "Unknown"}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Context length</span>
+                            <strong>
+                              {detailsModel.metadata?.contextLength !==
+                              undefined
+                                ? detailsModel.metadata.contextLength.toLocaleString()
+                                : "Unknown"}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Model size</span>
+                            <strong>
+                              {formatModelSize(
+                                detailsModel.metadata?.sizeBytes,
+                              )}
+                            </strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
+                            <span>Last modified</span>
+                            <strong>
+                              {formatDate(detailsModel.metadata?.modifiedAt)}
+                            </strong>
+                          </div>
+                        </div>
+
+                        {detailsModel.metadata?.digest && (
+                          <div className="nexus-model-details__digest">
+                            <span>Digest</span>
+                            <code>{detailsModel.metadata.digest}</code>
+                          </div>
+                        )}
+                      </section>
+
+                      <section className="nexus-model-details__section">
+                        <h4>Capabilities</h4>
+
+                        <div className="nexus-model-details__capabilities">
+                          {Object.entries(capabilityLabels).map(
+                            ([key, label]) => {
+                              const status =
+                                detailsModel.capabilities[
+                                  key as keyof typeof detailsModel.capabilities
+                                ];
+
+                              return (
+                                <div
+                                  className="nexus-model-details__capability"
+                                  key={key}
+                                >
+                                  <span>{label}</span>
+
+                                  <span
+                                    className={`nexus-model-details__status is-${status ?? "unknown"}`}
+                                  >
+                                    {formatCapabilityStatus(status)}
+                                  </span>
+                                </div>
+                              );
+                            },
+                          )}
+                        </div>
+                      </section>
+                    </div>
+
+                    <div className="nexus-model-details__footer">
+                      <span>
+                        Information provided by {detailsModel.providerId}
+                      </span>
+
+                      <div style={{ display: "flex", gap: 8 }}>
+                        {lifecycleCapabilities[detailsModel.providerId]
+                          ?.delete === "supported" && (
+                          <button
+                            type="button"
+                            onClick={() => setModelPendingDelete(detailsModel)}
+                            disabled={isDeleting}
+                            style={{
+                              color: "#fca5a5",
+                              background: "transparent",
+                              border: "1px solid #713b46",
+                              borderRadius: 7,
+                              padding: "8px 10px",
+                            }}
+                          >
+                            Delete model
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => handleModelSelect(detailsModel)}
+                        >
+                          Select this model
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
+                {modelPendingDelete && (
+                  <div
+                    role="dialog"
+                    aria-modal="true"
+                    aria-label="Confirm model deletion"
+                    style={{
+                      position: "absolute",
+                      inset: 0,
+                      zIndex: 5,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      padding: 18,
+                      background: "rgba(8, 7, 12, 0.88)",
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: "100%",
+                        padding: 18,
+                        background: "#201d29",
+                        border: "1px solid #51445f",
+                        borderRadius: 12,
+                      }}
+                    >
+                      <h3
+                        style={{
+                          color: "#f4f1fa",
+                          margin: "0 0 8px",
+                          fontSize: 15,
+                        }}
+                      >
+                        Delete this model?
+                      </h3>
+                      <p
+                        style={{
+                          color: "#b8b3c5",
+                          fontSize: 12,
+                          lineHeight: 1.5,
+                        }}
+                      >
+                        This will remove{" "}
+                        <strong>{modelPendingDelete.modelId}</strong> from{" "}
+                        {modelPendingDelete.providerId}. This action cannot be
+                        undone.
+                      </p>
+                      <div
+                        style={{
+                          display: "flex",
+                          justifyContent: "flex-end",
+                          gap: 8,
+                        }}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setModelPendingDelete(null)}
+                          disabled={isDeleting}
+                          style={{
+                            padding: "8px 11px",
+                            color: "#ddd6e8",
+                            background: "transparent",
+                            border: "1px solid #51445f",
+                            borderRadius: 7,
+                          }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteModel()}
+                          disabled={isDeleting}
+                          style={{
+                            padding: "8px 11px",
+                            color: "white",
+                            background: "#b42336",
+                            border: 0,
+                            borderRadius: 7,
+                          }}
+                        >
+                          {isDeleting ? "Deleting…" : "Delete model"}
+                        </button>
+                      </div>
+                    </div>
                   </div>
-                </>
-              )}
-            </div>
-          )}
+                )}
+              </div>,
+              document.body,
+            )}
         </div>
 
         <div className="nexus-chat-composer__actions">

@@ -1,8 +1,13 @@
+
 import type { AIProvider } from "../../core/interfaces";
 
 import type {
   AIModel,
   ChatCompletionRequest,
+  ModelDeleteRequest,
+  ModelLifecycleCapabilities,
+  ModelPullProgress,
+  ModelPullRequest,
   ProviderConfiguration,
   ProviderFeatureSet,
   ProviderHealth,
@@ -79,23 +84,17 @@ export class OllamaProvider implements AIProvider {
             modifiedAt: model.modified_at,
 
             ...(details?.family ? { family: details.family } : {}),
-
             ...(details?.families ? { families: details.families } : {}),
-
             ...(details?.architecture
               ? { architecture: details.architecture }
               : {}),
-
             ...(details?.format ? { format: details.format } : {}),
-
             ...(details?.parameterSize
               ? { parameterSize: details.parameterSize }
               : {}),
-
             ...(details?.quantization
               ? { quantization: details.quantization }
               : {}),
-
             ...(details?.contextLength !== undefined
               ? { contextLength: details.contextLength }
               : {}),
@@ -104,6 +103,44 @@ export class OllamaProvider implements AIProvider {
       }),
     );
   }
+getModelLifecycleCapabilities(): ModelLifecycleCapabilities {
+  return {
+    pull: "supported",
+    cancelPull: "supported",
+    delete: "supported",
+  };
+}
+
+  async pullModel(
+    request: ModelPullRequest,
+    signal: AbortSignal,
+    onProgress: (progress: ModelPullProgress) => void,
+  ): Promise<void> {
+    this.ensureInitialized();
+
+    if (request.model.providerId !== this.id) {
+      throw new Error("Model provider does not match Ollama.");
+    }
+
+    await this.client.pullModel(
+      request.model.modelId,
+      request.operationId,
+      signal,
+      onProgress,
+    );
+  }
+
+async deleteModel(
+  request: ModelDeleteRequest,
+): Promise<void> {
+  this.ensureInitialized();
+
+  if (request.model.providerId !== this.id) {
+    throw new Error("Model provider does not match Ollama.");
+  }
+
+  await this.client.deleteModel(request.model.modelId);
+}
 
   async streamChat(
     request: ChatCompletionRequest,

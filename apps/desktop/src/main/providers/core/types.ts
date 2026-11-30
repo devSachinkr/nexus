@@ -60,6 +60,68 @@ export type ProviderFeatureSet = Partial<
 >;
 
 /**
+ * Model lifecycle capabilities describe which model
+ * management operations a provider supports.
+ */
+export interface ModelLifecycleCapabilities {
+  pull: CapabilitySupport;
+  cancelPull: CapabilitySupport;
+  delete: CapabilitySupport;
+}
+
+/**
+ * Request to download or pull a model.
+ */
+export interface ModelPullRequest {
+  operationId: string;
+  model: ModelReference;
+}
+/**
+ * Generic download lifecycle states.
+ */
+export type ModelPullStatus =
+  | "starting"
+  | "downloading"
+  | "verifying"
+  | "completed"
+  | "failed"
+  | "cancelled";
+
+/**
+ * Normalized download progress.
+ *
+ * Byte counts are optional because not every provider
+ * reports reliable download size information.
+ */
+export interface ModelPullProgress {
+  operationId: string;
+  model: ModelReference;
+
+  status: ModelPullStatus;
+
+  completedBytes?: number;
+  totalBytes?: number;
+
+  statusMessage?: string;
+  error?: string;
+}
+
+/**
+ * Request to cancel an active model download.
+ */
+export interface ModelPullCancellationRequest {
+  operationId: string;
+  model: ModelReference;
+}
+
+/**
+ * Request to delete an installed model.
+ */
+export interface ModelDeleteRequest {
+  model: ModelReference;
+}
+
+/**
  * Normalized metadata shared across different AI providers.
  * Only populate fields when the provider supplies reliable data.
  */

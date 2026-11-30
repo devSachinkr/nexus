@@ -1,7 +1,7 @@
-
 import type {
   ProviderConfiguration,
   ProviderHealth,
+  ModelPullProgress,
 } from "../../core/types";
 
 export interface OllamaModel {
@@ -63,7 +63,16 @@ interface OllamaChatOptions {
   stop?: string[];
   seed?: number;
 }
-
+interface OllamaPullChunk {
+  status?: string;
+  digest?: string;
+  total?: number;
+  completed?: number;
+  error?: string;
+}
+interface OllamaDeleteResponse {
+  status: string;
+}
 export interface OllamaChatRequest {
   model: string;
   messages: Array<{
@@ -145,9 +154,8 @@ export class OllamaClient {
       let version: string | undefined;
 
       try {
-        const result = await this.request<OllamaVersionResponse>(
-          "/api/version",
-        );
+        const result =
+          await this.request<OllamaVersionResponse>("/api/version");
 
         version = result.version;
       } catch {
@@ -184,6 +192,185 @@ export class OllamaClient {
 
     return response.models;
   }
+  private async delete(
+    endpoint: string,
+    body: Record<string, unknown>,
+  ): Promise<void> {
+    const response = await fetch(`${this.baseUrl}${endpoint}`, {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(this.timeoutMs),
+    });
+
+    if (!response.ok) {
+      throw new Error(`Ollama returned HTTP ${response.status}.`);
+    }
+
+    // Ollama's DELETE /api/delete may return an empty success body.
+    // A successful HTTP status is the confirmation; do not parse JSON here.
+  }
+
+  async deleteModel(model: string): Promise<void> {
+    if (!model.trim()) {
+      throw new Error("An AI model must be selected.");
+    }
+
+    await this.delete("/api/delete", { model });
+  }
+
+  async pullModel(
+    model: string,
+    operationId: string,
+    signal: AbortSignal,
+    onProgress: (progress: ModelPullProgress) => void,
+  ): Promise<void> {
+    if (!model.trim()) {
+      throw new Error("An AI model must be selected.");
+    }
+
+    if (!operationId.trim()) {
+      throw new Error("Invalid model download operation ID.");
+    }
+
+    if (signal.aborted) {
+      throw new Error("Model download was cancelled.");
+    }
+
+    const modelReference = {
+      providerId: "ollama",
+      modelId: model,
+    };
+
+    const response = await fetch(`${this.baseUrl}/api/pull`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/x-ndjson",
+      },
+      body: JSON.stringify({
+        model,
+        stream: true,
+      }),
+      signal,
+    });
+
+    if (!response.ok) {
+      throw new Error(
+        `Ollama model download failed with HTTP ${response.status}.`,
+      );
+    }
+
+    if (!response.body) {
+      throw new Error("Ollama returned an empty download stream.");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+
+    let buffer = "";
+    let completed = false;
+
+    const processChunk = (line: string): void => {
+      const trimmedLine = line.trim();
+
+      if (!trimmedLine) {
+        return;
+      }
+
+      const chunk = JSON.parse(trimmedLine) as OllamaPullChunk;
+
+      if (chunk.error) {
+        throw new Error(chunk.error);
+      }
+
+      const statusMessage = chunk.status ?? "Downloading model";
+
+      const status =
+        statusMessage === "success"
+          ? "completed"
+          : statusMessage.toLowerCase().includes("verifying")
+            ? "verifying"
+            : typeof chunk.total === "number" &&
+                Number.isFinite(chunk.total) &&
+                typeof chunk.completed === "number" &&
+                Number.isFinite(chunk.completed)
+              ? "downloading"
+              : "starting";
+
+      const progress: ModelPullProgress = {
+        operationId,
+        model: modelReference,
+        status,
+        statusMessage,
+        ...(typeof chunk.completed === "number" &&
+        Number.isFinite(chunk.completed) &&
+        chunk.completed >= 0
+          ? { completedBytes: chunk.completed }
+          : {}),
+        ...(typeof chunk.total === "number" &&
+        Number.isFinite(chunk.total) &&
+        chunk.total >= 0
+          ? { totalBytes: chunk.total }
+          : {}),
+      };
+
+      onProgress(progress);
+
+      if (status === "completed") {
+        completed = true;
+      }
+    };
+
+    try {
+      onProgress({
+        operationId,
+        model: modelReference,
+        status: "starting",
+        statusMessage: "Starting model download",
+      });
+
+      while (!completed) {
+        const { value, done } = await reader.read();
+
+        if (done) {
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          processChunk(line);
+
+          if (completed) {
+            break;
+          }
+        }
+      }
+
+      buffer += decoder.decode();
+
+      if (buffer.trim() && !completed) {
+        processChunk(buffer);
+      }
+
+      if (!completed) {
+        throw new Error("Ollama download stream ended unexpectedly.");
+      }
+    } finally {
+      if (!completed) {
+        await reader.cancel().catch(() => undefined);
+      }
+
+      reader.releaseLock();
+    }
+  }
 
   async getModelDetails(
     model: string,
@@ -193,10 +380,9 @@ export class OllamaClient {
     }
 
     try {
-      const response = await this.post<OllamaShowResponse>(
-        "/api/show",
-        { model },
-      );
+      const response = await this.post<OllamaShowResponse>("/api/show", {
+        model,
+      });
 
       const details = response.details;
       const modelInfo = response.model_info ?? {};
@@ -210,9 +396,7 @@ export class OllamaClient {
 
       const contextLength =
         contextEntries.length > 0
-          ? Math.max(
-              ...contextEntries.map(([, value]) => value as number),
-            )
+          ? Math.max(...contextEntries.map(([, value]) => value as number))
           : undefined;
 
       const architecture =
@@ -265,9 +449,7 @@ export class OllamaClient {
     });
 
     if (!response.ok) {
-      throw new Error(
-        `Ollama request failed with HTTP ${response.status}.`,
-      );
+      throw new Error(`Ollama request failed with HTTP ${response.status}.`);
     }
 
     if (!response.body) {

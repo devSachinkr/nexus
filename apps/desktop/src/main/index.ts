@@ -6,6 +6,13 @@ import {
   dialog,
   type IpcMainInvokeEvent,
 } from "electron";
+
+import type {
+  ModelDeleteRequest,
+  ModelPullCancellationRequest,
+  ModelPullRequest,
+  ModelReference,
+} from "./providers/core/types";
 import {
   registerProviderCapabilities,
   getModelCapabilities,
@@ -107,7 +114,45 @@ function validateRenderer(event: IpcMainInvokeEvent): void {
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+function isModelReference(input: unknown): input is ModelReference {
+  return (
+    isRecord(input) &&
+    typeof input.providerId === "string" &&
+    input.providerId.trim().length > 0 &&
+    input.providerId.length <= 128 &&
+    typeof input.modelId === "string" &&
+    input.modelId.trim().length > 0 &&
+    input.modelId.length <= 256
+  );
+}
 
+function isModelPullRequest(input: unknown): input is ModelPullRequest {
+  return (
+    isRecord(input) &&
+    typeof input.operationId === "string" &&
+    input.operationId.trim().length > 0 &&
+    input.operationId.length <= 128 &&
+    isModelReference(input.model)
+  );
+}
+
+function isModelPullCancellationRequest(
+  input: unknown,
+): input is ModelPullCancellationRequest {
+  return (
+    isRecord(input) &&
+    typeof input.operationId === "string" &&
+    input.operationId.trim().length > 0 &&
+    input.operationId.length <= 128 &&
+    isModelReference(input.model)
+  );
+}
+
+function isModelDeleteRequest(
+  input: unknown,
+): input is ModelDeleteRequest {
+  return isRecord(input) && isModelReference(input.model);
+}
 function isWorkspaceId(value: unknown): value is WorkspaceId {
   return (
     typeof value === "string" && VALID_WORKSPACES.includes(value as WorkspaceId)
@@ -248,7 +293,71 @@ ipcMain.handle("providers:get-models", async (event, providerId: unknown) => {
 
   return providerManager.getProviderModels(providerId);
 });
+ipcMain.handle(
+  "providers:get-lifecycle-capabilities",
+  (event, providerId: unknown) => {
+    validateRenderer(event);
 
+    if (
+      typeof providerId !== "string" ||
+      !providerId.trim() ||
+      providerId.length > 128
+    ) {
+      throw new Error("Invalid provider ID.");
+    }
+
+    return providerManager.getModelLifecycleCapabilities(providerId);
+  },
+);
+
+ipcMain.handle(
+  "providers:pull-model",
+  async (event, request: unknown) => {
+    validateRenderer(event);
+
+    if (!isModelPullRequest(request)) {
+      throw new Error("Invalid model pull request.");
+    }
+
+    await providerManager.pullModel(request, (progress) => {
+      if (!event.sender.isDestroyed()) {
+        event.sender.send("providers:pull-progress", progress);
+      }
+    });
+
+    return { success: true };
+  },
+);
+
+ipcMain.handle(
+  "providers:cancel-pull",
+  (event, request: unknown) => {
+    validateRenderer(event);
+
+    if (!isModelPullCancellationRequest(request)) {
+      throw new Error("Invalid model pull cancellation request.");
+    }
+
+    return {
+      success: providerManager.cancelPull(request),
+    };
+  },
+);
+
+ipcMain.handle(
+  "providers:delete-model",
+  async (event, request: unknown) => {
+    validateRenderer(event);
+
+    if (!isModelDeleteRequest(request)) {
+      throw new Error("Invalid model deletion request.");
+    }
+
+    await providerManager.deleteModel(request);
+
+    return { success: true };
+  },
+);
 // Legacy Ollama IPC retained for backward compatibility.
 ipcMain.handle("ollama:check-connection", async (event) => {
   validateRenderer(event);

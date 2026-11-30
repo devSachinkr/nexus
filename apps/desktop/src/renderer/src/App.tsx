@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useState } from "react";
 
 import type { ModelReference } from "./types/model";
@@ -48,8 +47,9 @@ function App() {
   const [providerHealth, setProviderHealth] = useState<ProviderHealth[]>([]);
   const [models, setModels] = useState<AIModel[]>([]);
 
-  const [selectedModel, setSelectedModel] =
-    useState<ModelReference | null>(null);
+  const [selectedModel, setSelectedModel] = useState<ModelReference | null>(
+    null,
+  );
 
   const [isProviderLoading, setIsProviderLoading] = useState(true);
 
@@ -289,8 +289,7 @@ function App() {
 
   const handleModelChange = (model: ModelReference) => {
     const exists = models.some(
-      (availableModel) =>
-        getModelKey(availableModel) === getModelKey(model),
+      (availableModel) => getModelKey(availableModel) === getModelKey(model),
     );
 
     if (!exists) return;
@@ -367,8 +366,10 @@ function App() {
               sessionId={activeSessionId}
               workspaceId={activeSession?.workspaceId ?? activeWorkspace}
               models={models}
+              providerIds={providerIds}
               selectedModel={selectedModel}
               onModelChange={handleModelChange}
+              onModelsRefresh={refreshProviders}
               disabled={
                 isProviderLoading ||
                 !isSelectedProviderConnected ||
@@ -386,9 +387,7 @@ function App() {
 
               <h1>{currentWorkspace.title}</h1>
 
-              <p className="welcome-description">
-                {currentWorkspace.subtitle}
-              </p>
+              <p className="welcome-description">{currentWorkspace.subtitle}</p>
 
               {activeWorkspace === "general-ai" ? (
                 <div className="suggestion-grid">
@@ -541,9 +540,7 @@ function App() {
 
               <div>
                 <strong>{selectedModelData.displayName}</strong>
-                <span>
-                  {selectedModelData.providerId} · Selected AI model
-                </span>
+                <span>{selectedModelData.providerId} · Selected AI model</span>
               </div>
             </div>
           )}

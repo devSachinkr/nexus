@@ -1382,3 +1382,57 @@
   padding-top: 9px;
   padding-bottom: 9px;
 }
+
+
+/* =========================================
+   NEXUS MODEL HUB - VIEWPORT HEIGHT SAFETY
+   Prevent the picker from being cut off on
+   shorter windows and smaller displays.
+========================================= */
+
+.nexus-model-picker__menu {
+  /*
+   * The picker opens above the composer. Keep its
+   * complete panel within the visible application
+   * viewport and allow the panel itself to scroll.
+   */
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-secondary) transparent;
+}
+
+/* Keep the footer available while scrolling the panel. */
+.nexus-model-picker__footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
+}
+
+/* Keep the model list from forcing the panel beyond its viewport. */
+.nexus-model-picker__list {
+  min-height: 0;
+  max-height: min(270px, 30dvh);
+  overscroll-behavior: contain;
+}
+
+/* Avoid oversized details content on short windows. */
+.nexus-model-details__content {
+  max-height: min(360px, 35dvh);
+  overscroll-behavior: contain;
+}
+
+/* Short-height desktop windows need a tighter model list. */
+@media (max-height: 760px) {
+  .nexus-model-picker__list {
+    max-height: 22dvh;
+  }
+
+  .nexus-model-details__content {
+    max-height: 28dvh;
+  }
+}
+

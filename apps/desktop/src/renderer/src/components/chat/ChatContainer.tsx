@@ -15,8 +15,10 @@ interface ChatContainerProps {
   sessionId: string;
   workspaceId: WorkspaceId;
   models: AIModel[];
+  providerIds: string[];
   selectedModel: ModelReference | null;
   onModelChange: (model: ModelReference) => void;
+  onModelsRefresh: () => Promise<void>;
   disabled?: boolean;
 }
 
@@ -30,8 +32,10 @@ export default function ChatContainer({
   sessionId,
   workspaceId,
   models,
+  providerIds,
   selectedModel,
   onModelChange,
+  onModelsRefresh,
   disabled = false,
 }: ChatContainerProps) {
   const {
@@ -277,9 +281,11 @@ export default function ChatContainer({
 
         <ChatComposer
           models={models}
+          providerIds={providerIds}
           selectedModel={selectedModel}
           onModelChange={onModelChange}
           onSend={handleSend}
+          onModelsRefresh={onModelsRefresh}
           onStop={() => {
             void stopGeneration();
           }}

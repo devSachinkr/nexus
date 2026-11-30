@@ -28,6 +28,49 @@ declare global {
     streaming?: CapabilitySupport;
   }
 
+  interface ModelReference {
+    providerId: string;
+    modelId: string;
+  }
+
+  interface ModelLifecycleCapabilities {
+    pull: CapabilitySupport;
+    cancelPull: CapabilitySupport;
+    delete: CapabilitySupport;
+  }
+
+  interface ModelPullRequest {
+    operationId: string;
+    model: ModelReference;
+  }
+
+  interface ModelPullCancellationRequest {
+    operationId: string;
+    model: ModelReference;
+  }
+
+  interface ModelDeleteRequest {
+    model: ModelReference;
+  }
+
+  type ModelPullStatus =
+    | "starting"
+    | "downloading"
+    | "verifying"
+    | "completed"
+    | "failed"
+    | "cancelled";
+
+  interface ModelPullProgress {
+    operationId: string;
+    model: ModelReference;
+    status: ModelPullStatus;
+    completedBytes?: number;
+    totalBytes?: number;
+    statusMessage?: string;
+    error?: string;
+  }
+
   interface AIModel {
     providerId: string;
     modelId: string;
@@ -136,6 +179,26 @@ declare global {
         getModels: (
           providerId: string,
         ) => Promise<AIModel[]>;
+
+        getLifecycleCapabilities: (
+          providerId: string,
+        ) => Promise<ModelLifecycleCapabilities>;
+
+        pullModel: (
+          request: ModelPullRequest,
+        ) => Promise<{ success: boolean }>;
+
+        cancelPull: (
+          request: ModelPullCancellationRequest,
+        ) => Promise<{ success: boolean }>;
+
+        deleteModel: (
+          request: ModelDeleteRequest,
+        ) => Promise<{ success: boolean }>;
+
+        onPullProgress: (
+          callback: (progress: ModelPullProgress) => void,
+        ) => () => void;
       };
 
       ollama: {
