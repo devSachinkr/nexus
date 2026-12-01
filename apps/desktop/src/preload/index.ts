@@ -74,6 +74,9 @@ interface ModelPullProgress {
 }
 
 const nexusAPI = {
+  hardware: {
+    detect: () => ipcRenderer.invoke("hardware:detect"),
+  },
   getAppVersion: (): Promise<string> =>
     ipcRenderer.invoke("app:get-version"),
 

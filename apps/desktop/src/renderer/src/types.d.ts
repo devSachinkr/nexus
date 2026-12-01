@@ -165,8 +165,50 @@ declare global {
     cancelled: boolean;
   }
 
+
+  interface HardwareCpuInfo {
+    model: string;
+    architecture: string;
+    logicalCores: number;
+    physicalCores: number | null;
+    currentSpeedMHz: number;
+  }
+
+  interface HardwareMemoryInfo {
+    totalBytes: number;
+    availableBytes: number;
+    usedBytes: number;
+    usagePercent: number;
+  }
+
+  interface HardwareGpuInfo {
+    name: string;
+    vendor: string | null;
+    vramTotalBytes: number | null;
+    vramFreeBytes: number | null;
+    driverVersion: string | null;
+    utilizationPercent: number | null;
+    detectionSource: "nvidia-smi" | "windows-wmi";
+  }
+
+  interface HardwareSystemInfo {
+    platform: NodeJS.Platform;
+    platformRelease: string;
+    operatingSystem: string;
+    systemArchitecture: string;
+    cpu: HardwareCpuInfo;
+    memory: HardwareMemoryInfo;
+    gpus: HardwareGpuInfo[];
+    detectedAt: string;
+    warnings: string[];
+  }
+
   interface Window {
     nexus: {
+      hardware: {
+        detect: () => Promise<HardwareSystemInfo>;
+      };
+
       getAppVersion: () => Promise<string>;
 
       providers: {

@@ -6,6 +6,7 @@ import { getModelKey } from "./types/model";
 import Sidebar from "./components/Sidebar";
 import SettingsPanel from "./components/SettingsPanel";
 import ChatContainer from "./components/chat/ChatContainer";
+import HardwareDashboard from "./components/HardwareDashboard";
 
 import { workspaces, type WorkspaceId } from "./config/workspaces";
 
@@ -38,6 +39,7 @@ function App() {
     useState<ThemePreferences>(getThemePreferences);
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isHardwareDashboardOpen, setIsHardwareDashboardOpen] = useState(false);
 
   // =========================================
   // UNIVERSAL MODEL HUB STATE
@@ -318,6 +320,8 @@ function App() {
         onRenameSession={handleRenameSession}
         onDeleteSession={handleDeleteSession}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenHardware={() => setIsHardwareDashboardOpen(true)}
+        isHardwareActive={isHardwareDashboardOpen}
       />
 
       {/* MAIN CONTENT */}
@@ -361,7 +365,9 @@ function App() {
             activeSessionId ? "main-content--chat" : ""
           }`}
         >
-          {activeSessionId ? (
+          {isHardwareDashboardOpen ? (
+            <HardwareDashboard onClose={() => setIsHardwareDashboardOpen(false)} />
+          ) : activeSessionId ? (
             <ChatContainer
               sessionId={activeSessionId}
               workspaceId={activeSession?.workspaceId ?? activeWorkspace}
@@ -443,7 +449,7 @@ function App() {
                     </span>
 
                     <div>
-                      <strong>{currentWorkspace.name}</strong>
+                      <strong>{isHardwareDashboardOpen ? "Hardware Overview" : currentWorkspace.name}</strong>
                       <p>{currentWorkspace.description}</p>
                     </div>
                   </div>

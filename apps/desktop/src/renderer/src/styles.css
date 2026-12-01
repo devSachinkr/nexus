@@ -2826,3 +2826,111 @@ body,
   background: #51445f;
   border-radius: 8px;
 }
+
+/* =========================================
+   M13.4 SIDEBAR HEIGHT / FOOTER FIX
+   Keep Settings and profile visible while the
+   navigation and history scroll independently.
+   ========================================= */
+
+.sidebar {
+  height: 100%;
+  height: 100dvh;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.sidebar > .brand,
+.sidebar > .new-session {
+  flex: 0 0 auto;
+}
+
+.sidebar-scroll-area {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* Keep scrolling enabled while hiding the scrollbar visuals. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  padding-bottom: 10px;
+}
+
+.sidebar-scroll-area::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.sidebar-scroll-area > .sidebar-section {
+  flex: 0 0 auto;
+}
+
+.sidebar-scroll-area > .sessions-section {
+  display: flex;
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
+}
+
+.sidebar-scroll-area > .sessions-section .session-list {
+  flex: 0 0 auto;
+  max-height: 150px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.sidebar-scroll-area > .projects-section {
+  flex: 0 0 auto;
+  min-height: 0;
+  overflow: visible;
+}
+
+.sidebar > .sidebar-bottom {
+  flex: 0 0 auto;
+  margin-top: 0;
+  padding-top: 4px;
+  padding-bottom: max(8px, env(safe-area-inset-bottom));
+  background: var(--bg-sidebar, #101015);
+  border-top: 1px solid var(--border-color, #25252e);
+  position: relative;
+  z-index: 3;
+}
+
+.sidebar-bottom .sidebar-link {
+  min-height: 42px;
+}
+
+@media (max-height: 760px) {
+  .sidebar {
+    padding-top: 14px;
+    padding-bottom: 8px;
+  }
+
+  .brand {
+    margin-bottom: 18px;
+  }
+
+  .sidebar-scroll-area > .sidebar-section {
+    margin-top: 18px;
+  }
+
+  .sidebar-scroll-area > .sessions-section {
+    margin-top: 16px;
+  }
+
+  .sidebar-scroll-area > .projects-section {
+    margin-top: 16px;
+  }
+
+  .sidebar-scroll-area > .sessions-section .session-list {
+    max-height: 100px;
+  }
+
+  .profile {
+    padding-top: 8px;
+  }
+}

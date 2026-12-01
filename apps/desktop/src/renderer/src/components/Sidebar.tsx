@@ -12,6 +12,8 @@ interface SidebarProps {
   onDeleteSession: (sessionId: string) => void;
   onRenameSession: (sessionId: string, newTitle: string) => void;
   onOpenSettings: () => void;
+  onOpenHardware: () => void;
+  isHardwareActive: boolean;
 }
 
 export default function Sidebar({
@@ -24,6 +26,8 @@ export default function Sidebar({
   onSelectSession,
   onRenameSession,
   onDeleteSession,
+  onOpenHardware,
+  isHardwareActive,
 }: SidebarProps) {
   const workspaceSessions = sessions.filter(
     (session) => session.workspaceId === activeWorkspace,
@@ -66,6 +70,7 @@ export default function Sidebar({
         <span className="shortcut">Ctrl K</span>
       </button>
 
+      <div className="sidebar-scroll-area">
       <div className="sidebar-section">
         <p className="section-label">WORKSPACES</p>
 
@@ -88,6 +93,22 @@ export default function Sidebar({
               </button>
             );
           })}
+        </nav>
+      </div>
+
+      <div className="sidebar-section">
+        <p className="section-label">SYSTEM</p>
+        <nav className="workspace-nav">
+          <button
+            type="button"
+            className={`nav-item ${isHardwareActive ? "active" : ""}`}
+            onClick={onOpenHardware}
+            aria-current={isHardwareActive ? "page" : undefined}
+          >
+            <span className="nav-icon">▦</span>
+            <span>Hardware</span>
+            {isHardwareActive && <span className="active-indicator" />}
+          </button>
         </nav>
       </div>
 
@@ -180,6 +201,8 @@ export default function Sidebar({
           <p>No projects opened</p>
           <small>Open a folder to get started</small>
         </div>
+      </div>
+
       </div>
 
       <div className="sidebar-bottom">

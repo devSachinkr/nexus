@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { initializeDatabase, closeDatabase } from "./database/database";
 
 import { checkOllamaConnection, getOllamaModels } from "./services/ollama";
+import { detectHardware } from "./services/hardware/hardwareDetection";
 
 import {
   saveMessage,
@@ -249,6 +250,12 @@ function createWindow(): void {
   } else {
     void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
+  // Open DevTools automatically in development mode only.
+if (process.env.ELECTRON_RENDERER_URL) {
+  windowContents.openDevTools({
+    mode: "detach",
+  });
+}
 
   mainWindow.on("closed", () => {
     mainWindow = null;
@@ -258,6 +265,12 @@ function createWindow(): void {
 ipcMain.handle("app:get-version", (event) => {
   validateRenderer(event);
   return app.getVersion();
+});
+
+// Hardware detection IPC. System inspection stays in the Electron main process.
+ipcMain.handle("hardware:detect", async (event) => {
+  validateRenderer(event);
+  return detectHardware();
 });
 
 // Generic provider IPC.
