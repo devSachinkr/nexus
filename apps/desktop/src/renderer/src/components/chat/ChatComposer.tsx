@@ -122,6 +122,15 @@ export default function ChatComposer({
   const [isModelPickerOpen, setIsModelPickerOpen] = useState(false);
   const [modelSearch, setModelSearch] = useState("");
   const [detailsModel, setDetailsModel] = useState<AIModel | null>(null);
+  const [detailsEstimate, setDetailsEstimate] =
+    useState<ModelResourceEstimate | null>(null);
+  const [detailsEstimateLoading, setDetailsEstimateLoading] = useState(false);
+  const [detailsEstimateError, setDetailsEstimateError] = useState<string | null>(null);
+  const [modelRiskPrompt, setModelRiskPrompt] = useState<{
+    model: AIModel;
+    estimate: ModelResourceEstimate;
+  } | null>(null);
+  const [isModelPreflightLoading, setIsModelPreflightLoading] = useState(false);
 
   const [providerFilter, setProviderFilter] = useState("all");
   const [capabilityFilter, setCapabilityFilter] =
@@ -612,17 +621,117 @@ export default function ChatComposer({
     setActiveFilterMenu(null);
   };
 
-  const handleModelSelect = (model: AIModel) => {
+  const completeModelSelection = (model: AIModel) => {
     onModelChange({
       providerId: model.providerId,
       modelId: model.modelId,
     });
-
+    setModelRiskPrompt(null);
     setIsModelPickerOpen(false);
     setModelSearch("");
     setDetailsModel(null);
     setActiveFilterMenu(null);
   };
+
+  const handleModelSelect = async (model: AIModel) => {
+    if (isModelPreflightLoading) return;
+    setIsModelPreflightLoading(true);
+    try {
+      const estimate = await window.nexus.hardware.estimateModel({
+        providerId: model.providerId,
+        modelId: model.modelId,
+        metadata: model.metadata,
+      });
+
+      if (
+        estimate.compatibility === "insufficient" ||
+        estimate.compatibility === "limited"
+      ) {
+        setModelRiskPrompt({ model, estimate });
+        return;
+      }
+
+      completeModelSelection(model);
+    } catch (error) {
+      // Estimation failure must not silently block user choice.
+      // Show an explicit unknown-risk confirmation instead.
+      const fallback: ModelResourceEstimate = {
+        providerId: model.providerId,
+        modelId: model.modelId,
+        generatedAt: new Date().toISOString(),
+        compatibility: "unknown",
+        confidence: "low",
+        assumptions: [],
+        warnings: [
+          error instanceof Error
+            ? error.message
+            : "Hardware compatibility could not be checked.",
+        ],
+        model: {
+          parameterCount: model.metadata?.parameterCount ?? null,
+          quantization: model.metadata?.quantization ?? null,
+          contextLength: model.metadata?.contextLength ?? 4096,
+          weightMemoryBytes: null,
+        },
+        memory: {
+          estimatedWeightsBytes: null,
+          estimatedKvCacheBytes: null,
+          estimatedRuntimeOverheadBytes: 0,
+          estimatedTotalBytes: null,
+          availableSystemMemoryBytes: 0,
+          requiredSystemMemoryBytes: null,
+          systemMemoryHeadroomBytes: null,
+          availableVramBytes: null,
+          requiredVramForFullOffloadBytes: null,
+          estimatedGpuOffloadPercent: null,
+        },
+        recommendation: {
+          mode: "unknown",
+          suggestedContextLength: 4096,
+          message: "NEXUS could not verify this model's hardware compatibility.",
+        },
+      };
+      setModelRiskPrompt({ model, estimate: fallback });
+    } finally {
+      setIsModelPreflightLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!detailsModel) {
+      setDetailsEstimate(null);
+      setDetailsEstimateError(null);
+      setDetailsEstimateLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setDetailsEstimateLoading(true);
+    setDetailsEstimateError(null);
+    window.nexus.hardware
+      .estimateModel({
+        providerId: detailsModel.providerId,
+        modelId: detailsModel.modelId,
+        metadata: detailsModel.metadata,
+      })
+      .then((estimate) => {
+        if (!cancelled) setDetailsEstimate(estimate);
+      })
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          setDetailsEstimateError(
+            error instanceof Error ? error.message : "Resource estimate unavailable.",
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDetailsEstimateLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [detailsModel]);
 
   const handleShowDetails = (model: AIModel) => {
     setActiveFilterMenu(null);
@@ -1197,6 +1306,27 @@ export default function ChatComposer({
                           </div>
 
                           <div className="nexus-model-details__item">
+                            <span>Layers</span>
+                            <strong>{detailsModel.metadata?.layerCount ?? "Unknown"}</strong>
+                          </div>
+                          <div className="nexus-model-details__item">
+                            <span>Attention heads</span>
+                            <strong>{detailsModel.metadata?.attentionHeads ?? "Unknown"}</strong>
+                          </div>
+                          <div className="nexus-model-details__item">
+                            <span>KV heads</span>
+                            <strong>{detailsModel.metadata?.keyValueHeads ?? "Unknown"}</strong>
+                          </div>
+                          <div className="nexus-model-details__item">
+                            <span>Embedding length</span>
+                            <strong>{detailsModel.metadata?.embeddingLength ?? "Unknown"}</strong>
+                          </div>
+                          <div className="nexus-model-details__item">
+                            <span>Ollama file type</span>
+                            <strong>{detailsModel.metadata?.fileType ?? "Unknown"}</strong>
+                          </div>
+
+                          <div className="nexus-model-details__item">
                             <span>Model size</span>
                             <strong>
                               {formatModelSize(
@@ -1219,6 +1349,83 @@ export default function ChatComposer({
                             <code>{detailsModel.metadata.digest}</code>
                           </div>
                         )}
+                      </section>
+
+                      <section className="nexus-model-details__section">
+                        <h4>Hardware compatibility & resource estimate</h4>
+                        {detailsEstimateLoading ? (
+                          <p className="nexus-resource-estimate__muted">Checking current hardware and estimating model requirements…</p>
+                        ) : detailsEstimateError ? (
+                          <p className="nexus-resource-estimate__warning">{detailsEstimateError}</p>
+                        ) : detailsEstimate ? (
+                          <>
+                            <div className="nexus-model-details__grid">
+                              <div className="nexus-model-details__item">
+                                <span>Compatibility</span>
+                                <strong className={`nexus-resource-estimate__status is-${detailsEstimate.compatibility}`}>
+                                  {detailsEstimate.compatibility.toUpperCase()}
+                                </strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Execution mode</span>
+                                <strong>{detailsEstimate.recommendation.mode.toUpperCase()}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Confidence</span>
+                                <strong>{detailsEstimate.confidence.toUpperCase()}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Estimated total memory</span>
+                                <strong>{formatBytes(detailsEstimate.memory.estimatedTotalBytes ?? undefined)}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Model weights</span>
+                                <strong>{formatBytes(detailsEstimate.memory.estimatedWeightsBytes ?? undefined)}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>KV cache</span>
+                                <strong>{formatBytes(detailsEstimate.memory.estimatedKvCacheBytes ?? undefined)}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Runtime overhead</span>
+                                <strong>{formatBytes(detailsEstimate.memory.estimatedRuntimeOverheadBytes)}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Available system RAM</span>
+                                <strong>{formatBytes(detailsEstimate.memory.availableSystemMemoryBytes)}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Available VRAM</span>
+                                <strong>{formatBytes(detailsEstimate.memory.availableVramBytes ?? undefined)}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Estimated GPU offload</span>
+                                <strong>{detailsEstimate.memory.estimatedGpuOffloadPercent === null ? "Unavailable" : `${detailsEstimate.memory.estimatedGpuOffloadPercent}%`}</strong>
+                              </div>
+                              <div className="nexus-model-details__item">
+                                <span>Suggested context</span>
+                                <strong>{detailsEstimate.recommendation.suggestedContextLength.toLocaleString()}</strong>
+                              </div>
+                            </div>
+                            <p className="nexus-resource-estimate__message">{detailsEstimate.recommendation.message}</p>
+                            {detailsEstimate.warnings.length > 0 && (
+                              <div className="nexus-resource-estimate__notes">
+                                <strong>Warnings</strong>
+                                {detailsEstimate.warnings.map((warning, index) => (
+                                  <p key={index}>{warning}</p>
+                                ))}
+                              </div>
+                            )}
+                            {detailsEstimate.assumptions.length > 0 && (
+                              <div className="nexus-resource-estimate__notes">
+                                <strong>Estimation assumptions</strong>
+                                {detailsEstimate.assumptions.map((assumption, index) => (
+                                  <p key={index}>{assumption}</p>
+                                ))}
+                              </div>
+                            )}
+                          </>
+                        ) : null}
                       </section>
 
                       <section className="nexus-model-details__section">
@@ -1284,6 +1491,45 @@ export default function ChatComposer({
                       </div>
                     </div>
                   </>
+                )}
+                {modelRiskPrompt && (
+                  <div
+                    role="alertdialog"
+                    aria-modal="true"
+                    aria-label="Model hardware compatibility warning"
+                    className="nexus-model-risk-overlay"
+                  >
+                    <div className="nexus-model-risk-dialog">
+                      <div className="nexus-model-risk-title">
+                        <span aria-hidden="true">⚠</span>
+                        <div>
+                          <h3>Hardware compatibility warning</h3>
+                          <p>{modelRiskPrompt.model.displayName} may exceed available resources.</p>
+                        </div>
+                      </div>
+                      <div className="nexus-model-risk-stats">
+                        <div><span>Estimated memory</span><strong>{formatBytes(modelRiskPrompt.estimate.memory.estimatedTotalBytes ?? undefined)}</strong></div>
+                        <div><span>Available RAM</span><strong>{formatBytes(modelRiskPrompt.estimate.memory.availableSystemMemoryBytes || undefined)}</strong></div>
+                        <div><span>Available VRAM</span><strong>{formatBytes(modelRiskPrompt.estimate.memory.availableVramBytes ?? undefined)}</strong></div>
+                        <div><span>Compatibility</span><strong>{modelRiskPrompt.estimate.compatibility.toUpperCase()}</strong></div>
+                      </div>
+                      <p className="nexus-model-risk-message">{modelRiskPrompt.estimate.recommendation.message}</p>
+                      <strong>Possible consequences</strong>
+                      <ul>
+                        <li>Model loading may fail with an out-of-memory error.</li>
+                        <li>Runtime may fall back to system RAM/CPU and become slower.</li>
+                        <li>High memory pressure may make other applications unresponsive.</li>
+                      </ul>
+                      <p className="nexus-model-risk-disclaimer">These are possible outcomes, not guaranteed predictions. NEXUS will report actual runtime errors and resource pressure separately.</p>
+                      {modelRiskPrompt.estimate.warnings.map((warning, index) => (
+                        <p className="nexus-resource-estimate__warning" key={index}>{warning}</p>
+                      ))}
+                      <div className="nexus-model-risk-actions">
+                        <button type="button" onClick={() => setModelRiskPrompt(null)}>Cancel</button>
+                        <button type="button" onClick={() => completeModelSelection(modelRiskPrompt.model)}>Select anyway</button>
+                      </div>
+                    </div>
+                  </div>
                 )}
                 {modelPendingDelete && (
                   <div

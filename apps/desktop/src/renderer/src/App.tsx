@@ -40,6 +40,18 @@ function App() {
 
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isHardwareDashboardOpen, setIsHardwareDashboardOpen] = useState(false);
+  const [activeDownload, setActiveDownload] = useState<ModelPullProgress | null>(null);
+
+  // App-level subscription keeps download status visible across navigation.
+  useEffect(() => {
+    return window.nexus.providers.onPullProgress((progress) => {
+      if (progress.status === "completed" || progress.status === "failed" || progress.status === "cancelled") {
+        setActiveDownload(null);
+        return;
+      }
+      setActiveDownload(progress);
+    });
+  }, []);
 
   // =========================================
   // UNIVERSAL MODEL HUB STATE
@@ -334,6 +346,37 @@ function App() {
             <strong>{currentWorkspace.name}</strong>
           </div>
 
+          {activeDownload && (
+            <div className="nexus-global-download" role="status" aria-live="polite">
+              <div className="nexus-global-download__meta">
+                <span className="nexus-global-download__name">↓ {activeDownload.model.modelId}</span>
+                <strong>
+                  {activeDownload.totalBytes && activeDownload.completedBytes !== undefined
+                    ? `${Math.min(100, Math.round((activeDownload.completedBytes / activeDownload.totalBytes) * 100))}%`
+                    : activeDownload.status === "verifying" ? "Verifying" : "Downloading"}
+                </strong>
+              </div>
+              <div className="nexus-global-download__track">
+                <div className="nexus-global-download__fill" style={{
+                  width: activeDownload.totalBytes && activeDownload.completedBytes !== undefined
+                    ? `${Math.min(100, Math.max(0, (activeDownload.completedBytes / activeDownload.totalBytes) * 100))}%`
+                    : "35%",
+                }} />
+              </div>
+              <button
+                type="button"
+                className="nexus-global-download__cancel"
+                onClick={() => void window.nexus.providers.cancelPull({
+                  operationId: activeDownload.operationId,
+                  model: activeDownload.model,
+                })}
+                title="Cancel model download"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
           <div className="topbar-actions">
             <div className="connection-status">
               <span
@@ -365,9 +408,12 @@ function App() {
             activeSessionId ? "main-content--chat" : ""
           }`}
         >
-          {isHardwareDashboardOpen ? (
+          {isHardwareDashboardOpen && (
             <HardwareDashboard onClose={() => setIsHardwareDashboardOpen(false)} />
-          ) : activeSessionId ? (
+          )}
+
+          <div style={{ display: isHardwareDashboardOpen ? "none" : "block", height: "100%" }}>
+          {activeSessionId ? (
             <ChatContainer
               sessionId={activeSessionId}
               workspaceId={activeSession?.workspaceId ?? activeWorkspace}
@@ -492,6 +538,7 @@ function App() {
               </p>
             </div>
           )}
+          </div>
         </div>
 
         <footer className="main-footer">

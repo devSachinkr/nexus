@@ -329,6 +329,7 @@ export class ProviderManager {
     request: ChatCompletionRequest,
     signal: AbortSignal,
     onToken: (token: string) => void,
+    onActivity?: (activity: { type: "thinking"; detail?: string }) => void,
   ): Promise<void> {
     const { providerId } = request.model;
 
@@ -352,7 +353,7 @@ export class ProviderManager {
       );
     }
 
-    await provider.streamChat(request, signal, onToken);
+    await provider.streamChat(request, signal, onToken, onActivity);
   }
 
   async disposeProvider(providerId: string): Promise<void> {

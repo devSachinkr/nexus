@@ -1436,3 +1436,185 @@
   }
 }
 
+
+
+/* M13.6 — hardware-aware model selection and preflight warning */
+.nexus-resource-estimate__muted,
+.nexus-resource-estimate__message,
+.nexus-resource-estimate__notes,
+.nexus-resource-estimate__warning {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary, #aaa4b5);
+}
+.nexus-resource-estimate__message {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle, #393441);
+  border-radius: 8px;
+}
+.nexus-resource-estimate__notes {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(255,255,255,.035);
+}
+.nexus-resource-estimate__notes strong {
+  display: block;
+  margin-bottom: 6px;
+  color: var(--text-primary, #f4f1fa);
+}
+.nexus-resource-estimate__notes p { margin: 5px 0 0; }
+.nexus-resource-estimate__warning { color: #f0b56a; }
+.nexus-resource-estimate__status.is-comfortable { color: #75d6a0; }
+.nexus-resource-estimate__status.is-limited { color: #f0b56a; }
+.nexus-resource-estimate__status.is-insufficient { color: #ff777f; }
+.nexus-resource-estimate__status.is-unknown { color: #aaa4b5; }
+
+.nexus-model-risk-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow-y: auto;
+  background: rgba(5, 4, 8, .88);
+  backdrop-filter: blur(8px);
+}
+.nexus-model-risk-dialog {
+  width: min(100%, 460px);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 20px;
+  border: 1px solid rgba(226, 157, 74, .48);
+  border-radius: 14px;
+  color: #f4f1fa;
+  background: #17131c;
+  box-shadow: 0 24px 80px rgba(0,0,0,.55);
+}
+.nexus-model-risk-title {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+.nexus-model-risk-title > span {
+  color: #f0a84e;
+  font-size: 25px;
+}
+.nexus-model-risk-title h3 { margin: 0 0 5px; font-size: 16px; }
+.nexus-model-risk-title p,
+.nexus-model-risk-message,
+.nexus-model-risk-disclaimer {
+  margin: 0;
+  color: #bdb5c8;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.nexus-model-risk-stats {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin: 16px 0;
+}
+.nexus-model-risk-stats > div {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px;
+  border-radius: 8px;
+  background: rgba(255,255,255,.045);
+}
+.nexus-model-risk-stats span { color: #aaa2b5; font-size: 11px; }
+.nexus-model-risk-stats strong { font-size: 14px; }
+.nexus-model-risk-dialog > strong { font-size: 12px; }
+.nexus-model-risk-dialog ul {
+  margin: 8px 0 12px;
+  padding-left: 19px;
+  color: #d0c9d8;
+  font-size: 12px;
+  line-height: 1.6;
+}
+.nexus-model-risk-disclaimer { margin: 10px 0; font-style: italic; }
+.nexus-model-risk-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.nexus-model-risk-actions button {
+  padding: 9px 13px;
+  border: 1px solid #51445f;
+  border-radius: 8px;
+  color: #e8e1ef;
+  background: transparent;
+  cursor: pointer;
+}
+.nexus-model-risk-actions button:last-child {
+  border-color: #a66b2e;
+  color: #fff2df;
+  background: #75451f;
+}
+
+
+/* Persistent app-level model download indicator */
+.nexus-global-download {
+  width: min(230px, 24vw);
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-color, rgba(139, 92, 246, 0.28));
+  border-radius: 10px;
+  background: var(--surface-secondary, rgba(139, 92, 246, 0.07));
+}
+.nexus-global-download__meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+}
+.nexus-global-download__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary, #a1a1aa);
+}
+.nexus-global-download__meta strong {
+  flex: 0 0 auto;
+  color: var(--text-primary, #f4f4f5);
+  font-variant-numeric: tabular-nums;
+}
+.nexus-global-download__track {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--border-color, rgba(255,255,255,0.12));
+}
+.nexus-global-download__fill {
+  height: 100%;
+  border-radius: inherit;
+  background: #8b5cf6;
+  transition: width 180ms ease;
+}
+@media (max-width: 900px) {
+  .nexus-global-download { width: 145px; min-width: 120px; }
+}
+
+.nexus-global-download__cancel {
+  align-self: flex-end;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary, #a1a1aa);
+  font: inherit;
+  font-size: 10px;
+  cursor: pointer;
+}
+.nexus-global-download__cancel:hover {
+  color: var(--text-primary, #f4f4f5);
+}

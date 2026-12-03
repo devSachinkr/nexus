@@ -135,10 +135,26 @@ export interface ModelMetadata {
   architecture?: string;
   format?: string;
 
+  /**
+   * Human-readable parameter count reported by the provider
+   * (for example, "3.2B"). Keep the raw label as well as the
+   * numeric count when the provider supplies both.
+   */
   parameterSize?: string;
+  parameterCount?: number;
+
+  /**
+   * Provider-reported quantization and model file type.
+   * These values must not be inferred when absent.
+   */
   quantization?: string;
+  fileType?: number;
 
   contextLength?: number;
+  layerCount?: number;
+  attentionHeads?: number;
+  keyValueHeads?: number;
+  embeddingLength?: number;
 }
 
 /**

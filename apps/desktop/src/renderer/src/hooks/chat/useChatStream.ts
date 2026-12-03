@@ -32,12 +32,12 @@ interface UseChatStreamReturn {
 const createActivitySteps = (): ActivityStep[] => [
   {
     id: "submit-request",
-    label: "Submitting request to AI provider",
+    label: "Submitting request",
     status: "running",
   },
   {
     id: "waiting-response",
-    label: "Waiting for model response",
+    label: "Waiting for model",
     status: "pending",
   },
   {
@@ -54,10 +54,13 @@ export function useChatStream(): UseChatStreamReturn {
 
   const activeRequestId = useRef<string | null>(null);
   const receivedFirstToken = useRef(false);
+  const receivedThinking = useRef(false);
 
   const {
     activity,
     startActivity,
+    addStep,
+    updateTitle,
     updateStep,
     completeActivity,
     failActivity,
@@ -73,10 +76,28 @@ export function useChatStream(): UseChatStreamReturn {
         receivedFirstToken.current = true;
 
         updateStep("waiting-response", "completed");
+        updateStep("model-thinking", "completed");
         updateStep("generating-response", "running");
+        updateTitle("Generating response");
       }
 
       setStreamedContent((previous) => previous + event.token);
+    });
+
+    const unsubscribeActivity = window.nexus.chat.onStreamActivity((event) => {
+      if (event.requestId !== activeRequestId.current) return;
+
+      if (event.type === "thinking") {
+        receivedThinking.current = true;
+        updateStep("waiting-response", "completed");
+        addStep({
+          id: "model-thinking",
+          label: "Thinking",
+          status: "running",
+          detail: event.detail ?? "The model is emitting a separate thinking stream.",
+        });
+        updateTitle("Thinking...");
+      }
     });
 
     const unsubscribeComplete = window.nexus.chat.onStreamComplete((event) => {
@@ -106,7 +127,9 @@ export function useChatStream(): UseChatStreamReturn {
         updateStep(
           receivedFirstToken.current
             ? "generating-response"
-            : "waiting-response",
+            : receivedThinking.current
+              ? "model-thinking"
+              : "waiting-response",
           "error",
           event.error,
         );
@@ -126,11 +149,14 @@ export function useChatStream(): UseChatStreamReturn {
       }
 
       unsubscribeToken();
+      unsubscribeActivity();
       unsubscribeComplete();
       unsubscribeError();
     };
   }, [
     updateStep,
+    addStep,
+    updateTitle,
     completeActivity,
     cancelActivity,
     failActivity,
@@ -161,13 +187,14 @@ export function useChatStream(): UseChatStreamReturn {
 
       activeRequestId.current = requestId;
       receivedFirstToken.current = false;
+      receivedThinking.current = false;
 
       setStreamedContent("");
       setError(null);
       setStatus("generating");
 
       startActivity({
-        title: "Generating AI response",
+        title: "Submitting request",
         steps: createActivitySteps(),
       });
 
@@ -186,6 +213,7 @@ export function useChatStream(): UseChatStreamReturn {
 
         updateStep("submit-request", "completed");
         updateStep("waiting-response", "running");
+        updateTitle("Waiting for model");
       } catch (err) {
         if (activeRequestId.current === requestId) {
           activeRequestId.current = null;
@@ -212,7 +240,7 @@ export function useChatStream(): UseChatStreamReturn {
         throw err;
       }
     },
-    [startActivity, updateStep, failActivity],
+    [startActivity, addStep, updateTitle, updateStep, failActivity],
   );
 
   const stopGeneration = useCallback(async (): Promise<void> => {
@@ -242,6 +270,7 @@ export function useChatStream(): UseChatStreamReturn {
     setStreamedContent("");
     setError(null);
     receivedFirstToken.current = false;
+    receivedThinking.current = false;
 
     resetActivity();
   }, [resetActivity]);

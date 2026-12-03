@@ -73,9 +73,27 @@ interface ModelPullProgress {
   error?: string;
 }
 
+interface ModelResourceEstimateRequest {
+  providerId: string;
+  modelId: string;
+  metadata?: {
+    sizeBytes?: number;
+    parameterCount?: number;
+    parameterSize?: string;
+    quantization?: string;
+    contextLength?: number;
+    layerCount?: number;
+    attentionHeads?: number;
+    keyValueHeads?: number;
+    embeddingLength?: number;
+  };
+}
+
 const nexusAPI = {
   hardware: {
     detect: () => ipcRenderer.invoke("hardware:detect"),
+    estimateModel: (request: ModelResourceEstimateRequest) =>
+      ipcRenderer.invoke("hardware:estimate-model", request),
   },
   getAppVersion: (): Promise<string> =>
     ipcRenderer.invoke("app:get-version"),
@@ -161,6 +179,21 @@ const nexusAPI = {
 
       return () => {
         ipcRenderer.removeListener("chat:stream-token", listener);
+      };
+    },
+
+    onStreamActivity: (
+      callback: (event: StreamActivityEvent) => void,
+    ): (() => void) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        payload: StreamActivityEvent,
+      ) => callback(payload);
+
+      ipcRenderer.on("chat:stream-activity", listener);
+
+      return () => {
+        ipcRenderer.removeListener("chat:stream-activity", listener);
       };
     },
 

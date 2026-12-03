@@ -28,6 +28,11 @@ interface ActiveGeneration {
   model: string;
 }
 
+interface RetryRequest extends ActiveGeneration {
+  workspaceId: WorkspaceId;
+  messages: ChatStreamRequest["messages"];
+}
+
 export default function ChatContainer({
   sessionId,
   workspaceId,
@@ -57,6 +62,7 @@ export default function ChatContainer({
   } = useChatStream();
 
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [retryAvailable, setRetryAvailable] = useState(false);
 
   const [persistingResponse, setPersistingResponse] = useState<{
     sessionId: string;
@@ -64,6 +70,7 @@ export default function ChatContainer({
   } | null>(null);
 
   const activeGeneration = useRef<ActiveGeneration | null>(null);
+  const retryRequest = useRef<RetryRequest | null>(null);
   const previousSessionId = useRef(sessionId);
   const currentSessionId = useRef(sessionId);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -132,6 +139,15 @@ export default function ChatContainer({
           content: message.content,
         }));
 
+        retryRequest.current = {
+          sessionId: targetSessionId,
+          providerId: targetProviderId,
+          model: targetModel,
+          workspaceId: targetWorkspaceId,
+          messages: conversation,
+        };
+        setRetryAvailable(false);
+
         await startGeneration({
           providerId: targetProviderId,
           model: targetModel,
@@ -179,6 +195,15 @@ export default function ChatContainer({
     const response = streamedContent;
 
     activeGeneration.current = null;
+
+    if (status === "error") {
+      // Keep failed partial output out of history so Retry cannot create
+      // duplicate assistant messages for the same user prompt.
+      setRetryAvailable(Boolean(retryRequest.current));
+      return;
+    }
+
+    setRetryAvailable(false);
 
     if (!response.trim()) return;
 
@@ -228,6 +253,37 @@ export default function ChatContainer({
     };
   }, [status, streamedContent, refreshMessages]);
 
+  const handleRetry = useCallback(async () => {
+    const request = retryRequest.current;
+
+    if (!request || isGenerating || currentSessionId.current !== request.sessionId) {
+      return;
+    }
+
+    setSubmitError(null);
+    setRetryAvailable(false);
+    activeGeneration.current = {
+      sessionId: request.sessionId,
+      providerId: request.providerId,
+      model: request.model,
+    };
+
+    try {
+      await startGeneration({
+        providerId: request.providerId,
+        model: request.model,
+        messages: request.messages,
+        workspaceId: request.workspaceId,
+      });
+    } catch (err) {
+      activeGeneration.current = null;
+      setRetryAvailable(true);
+      setSubmitError(
+        err instanceof Error ? err.message : "Retry failed. Please try again.",
+      );
+    }
+  }, [isGenerating, startGeneration]);
+
   // =========================================
   // VISIBLE STATE
   // =========================================
@@ -276,6 +332,15 @@ export default function ChatContainer({
         {visibleError && (
           <div className="nexus-chat-container__error" role="alert">
             <span>{visibleError}</span>
+            {retryAvailable && !isGenerating && retryRequest.current?.sessionId === sessionId && (
+              <button
+                type="button"
+                className="nexus-chat-container__retry"
+                onClick={() => void handleRetry()}
+              >
+                Retry
+              </button>
+            )}
           </div>
         )}
 

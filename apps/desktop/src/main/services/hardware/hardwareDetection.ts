@@ -10,6 +10,7 @@ export interface HardwareCpuInfo {
   logicalCores: number;
   physicalCores: number | null;
   currentSpeedMHz: number;
+  usagePercent: number | null;
 }
 
 export interface HardwareMemoryInfo {
@@ -41,6 +42,38 @@ export interface HardwareSystemInfo {
   warnings: string[];
 }
 
+
+
+let physicalCoreCountPromise: Promise<number | null> | null = null;
+let previousCpuSample: { idle: number; total: number } | null = null;
+
+function readCpuTimes(): { idle: number; total: number } {
+  const cpuList = os.cpus();
+  let idle = 0;
+  let total = 0;
+
+  for (const cpu of cpuList) {
+    idle += cpu.times.idle;
+    total += cpu.times.user + cpu.times.nice + cpu.times.sys + cpu.times.irq + cpu.times.idle;
+  }
+
+  return { idle, total };
+}
+
+function readCpuUsagePercent(): number | null {
+  const current = readCpuTimes();
+  const previous = previousCpuSample;
+  previousCpuSample = current;
+
+  if (!previous) return null;
+
+  const totalDelta = current.total - previous.total;
+  const idleDelta = current.idle - previous.idle;
+  if (totalDelta <= 0) return null;
+
+  const usage = ((totalDelta - idleDelta) / totalDelta) * 100;
+  return Math.max(0, Math.min(100, Math.round(usage * 10) / 10));
+}
 
 async function detectPhysicalCoreCount(): Promise<number | null> {
   try {
@@ -248,8 +281,9 @@ export async function detectHardware(): Promise<HardwareSystemInfo> {
 
   const [gpus, physicalCores] = await Promise.all([
     detectGpus(warnings),
-    detectPhysicalCoreCount(),
+    (physicalCoreCountPromise ??= detectPhysicalCoreCount()),
   ]);
+  const cpuUsagePercent = readCpuUsagePercent();
 
   if (physicalCores === null) {
     warnings.push(
@@ -268,6 +302,7 @@ export async function detectHardware(): Promise<HardwareSystemInfo> {
       logicalCores: cpus.length,
       physicalCores,
       currentSpeedMHz: cpus[0]?.speed ?? 0,
+      usagePercent: cpuUsagePercent,
     },
     memory: {
       totalBytes: totalMemory,

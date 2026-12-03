@@ -18,9 +18,15 @@ export interface OllamaModelDetails {
   architecture?: string;
   format?: string;
   parameterSize?: string;
+  parameterCount?: number;
   quantization?: string;
+  fileType?: number;
   contextLength?: number;
   capabilities?: string[];
+  layerCount?: number;
+  attentionHeads?: number;
+  keyValueHeads?: number;
+  embeddingLength?: number;
 }
 
 interface OllamaTagsResponse {
@@ -51,6 +57,7 @@ interface OllamaChatChunk {
   message?: {
     role?: string;
     content?: string;
+    thinking?: string;
   };
   done?: boolean;
   error?: string;
@@ -404,14 +411,51 @@ export class OllamaClient {
           ? (modelInfo["general.architecture"] as string)
           : undefined;
 
+      const rawParameterCount = modelInfo["general.parameter_count"];
+      const parameterCount =
+        typeof rawParameterCount === "number" &&
+        Number.isFinite(rawParameterCount) &&
+        rawParameterCount > 0
+          ? rawParameterCount
+          : undefined;
+
+      const rawFileType = modelInfo["general.file_type"];
+      const fileType =
+        typeof rawFileType === "number" &&
+        Number.isFinite(rawFileType) &&
+        rawFileType >= 0
+          ? rawFileType
+          : undefined;
+
+      const readArchitectureNumber = (suffix: string): number | undefined => {
+        if (!architecture) return undefined;
+
+        const value = modelInfo[`${architecture}.${suffix}`];
+
+        return typeof value === "number" && Number.isFinite(value) && value > 0
+          ? value
+          : undefined;
+      };
+
+      const layerCount = readArchitectureNumber("block_count");
+      const attentionHeads = readArchitectureNumber("attention.head_count");
+      const keyValueHeads = readArchitectureNumber("attention.head_count_kv");
+      const embeddingLength = readArchitectureNumber("embedding_length");
+
       return {
         family: details?.family,
         families: details?.families,
         architecture,
         format: details?.format,
         parameterSize: details?.parameter_size,
+        parameterCount,
         quantization: details?.quantization_level,
+        fileType,
         contextLength,
+        layerCount,
+        attentionHeads,
+        keyValueHeads,
+        embeddingLength,
       };
     } catch {
       // Model details are optional.
@@ -424,6 +468,7 @@ export class OllamaClient {
     request: OllamaChatRequest,
     signal: AbortSignal,
     onToken: (token: string) => void,
+    onActivity?: (activity: { type: "thinking"; detail?: string }) => void,
   ): Promise<void> {
     if (!request.model.trim()) {
       throw new Error("An AI model must be selected.");
@@ -443,6 +488,7 @@ export class OllamaClient {
         model: request.model,
         messages: request.messages,
         stream: true,
+        keep_alive: "5m",
         ...(request.options ? { options: request.options } : {}),
       }),
       signal,
@@ -473,6 +519,15 @@ export class OllamaClient {
 
       if (chunk.error) {
         throw new Error(chunk.error);
+      }
+
+      // Ollama exposes a separate `thinking` field only for models/providers
+      // that explicitly support reasoning output. Never infer hidden thoughts.
+      if (chunk.message?.thinking) {
+        onActivity?.({
+          type: "thinking",
+          detail: "Model is returning a thinking stream.",
+        });
       }
 
       if (chunk.message?.content) {

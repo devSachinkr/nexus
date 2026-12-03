@@ -23,6 +23,7 @@ import { initializeDatabase, closeDatabase } from "./database/database";
 
 import { checkOllamaConnection, getOllamaModels } from "./services/ollama";
 import { detectHardware } from "./services/hardware/hardwareDetection";
+import { estimateModelResources, type ResourceModelInput } from "./services/hardware/resourceEstimator";
 
 import {
   saveMessage,
@@ -271,6 +272,68 @@ ipcMain.handle("app:get-version", (event) => {
 ipcMain.handle("hardware:detect", async (event) => {
   validateRenderer(event);
   return detectHardware();
+});
+
+// Model preflight estimation. Renderer input is treated as untrusted metadata.
+ipcMain.handle("hardware:estimate-model", async (event, request: unknown) => {
+  validateRenderer(event);
+
+  if (
+    typeof request !== "object" ||
+    request === null ||
+    Array.isArray(request)
+  ) {
+    throw new Error("Invalid model resource estimate request.");
+  }
+
+  const candidate = request as Record<string, unknown>;
+  const providerId = candidate.providerId;
+  const modelId = candidate.modelId;
+  const metadata = candidate.metadata;
+
+  if (
+    typeof providerId !== "string" || !providerId.trim() || providerId.length > 128 ||
+    typeof modelId !== "string" || !modelId.trim() || modelId.length > 512 ||
+    (metadata !== undefined &&
+      (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)))
+  ) {
+    throw new Error("Invalid model resource estimate request.");
+  }
+
+  const allowedNumeric = [
+    "sizeBytes", "parameterCount", "contextLength", "layerCount",
+    "attentionHeads", "keyValueHeads", "embeddingLength",
+  ];
+  const safeMetadata: ResourceModelInput["metadata"] = {};
+  if (metadata && typeof metadata === "object") {
+    const raw = metadata as Record<string, unknown>;
+    for (const key of allowedNumeric) {
+      const value = raw[key];
+      if (value !== undefined) {
+        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+          throw new Error(`Invalid model metadata: ${key}.`);
+        }
+        safeMetadata[key as keyof NonNullable<ResourceModelInput["metadata"]>] = value as never;
+      }
+    }
+    for (const key of ["quantization", "parameterSize"] as const) {
+      const value = raw[key];
+      if (value !== undefined) {
+        if (typeof value !== "string" || value.length > 64) {
+          throw new Error(`Invalid model metadata: ${key}.`);
+        }
+        safeMetadata[key] = value;
+      }
+    }
+  }
+
+  const hardware = await detectHardware();
+  return estimateModelResources({
+    providerId,
+    modelId,
+    metadata: safeMetadata,
+    requestedContextLength: 4096,
+  }, hardware);
 });
 
 // Generic provider IPC.

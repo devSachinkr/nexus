@@ -36,6 +36,25 @@ export function useProcessActivity() {
     [],
   );
 
+  const addStep = useCallback((step: ActivityStep) => {
+    setActivity((current) => {
+      if (!current || current.status !== "running" || current.steps.some((item) => item.id === step.id)) {
+        return current;
+      }
+      const steps = [...current.steps];
+      const generatingIndex = steps.findIndex((item) => item.id === "generating-response");
+      if (generatingIndex >= 0) steps.splice(generatingIndex, 0, step);
+      else steps.push(step);
+      return { ...current, steps };
+    });
+  }, []);
+
+  const updateTitle = useCallback((title: string) => {
+    setActivity((current) =>
+      current && current.status === "running" ? { ...current, title } : current,
+    );
+  }, []);
+
   const updateStep = useCallback(
     (
       stepId: string,
@@ -129,6 +148,8 @@ export function useProcessActivity() {
   return {
     activity,
     startActivity,
+    addStep,
+    updateTitle,
     updateStep,
     completeActivity,
     failActivity,

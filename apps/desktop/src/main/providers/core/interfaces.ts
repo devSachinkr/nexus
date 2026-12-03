@@ -11,12 +11,7 @@ import type {
   ProviderHealth,
 } from "./types";
 
-/**
- * Every AI provider adapter must implement this contract.
- *
- * Provider-specific API communication must remain
- * inside its respective adapter.
- */
+
 export interface AIProvider {
   readonly id: string;
 
@@ -36,6 +31,7 @@ export interface AIProvider {
     request: ChatCompletionRequest,
     signal: AbortSignal,
     onToken: (token: string) => void,
+    onActivity?: (activity: { type: "thinking"; detail?: string }) => void,
   ): Promise<void>;
 
 

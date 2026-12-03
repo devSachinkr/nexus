@@ -123,6 +123,12 @@ export function startChatStream(
             token,
           });
         },
+        (activity) => {
+          sendStreamEvent(sender, "chat:stream-activity", {
+            requestId,
+            ...activity,
+          });
+        },
       );
 
       sendStreamEvent(sender, "chat:stream-complete", {

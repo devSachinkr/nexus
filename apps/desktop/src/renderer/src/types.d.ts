@@ -81,8 +81,18 @@ declare global {
       digest?: string;
       modifiedAt?: string;
       family?: string;
+      families?: string[];
+      architecture?: string;
+      format?: string;
       parameterSize?: string;
+      parameterCount?: number;
       quantization?: string;
+      fileType?: number;
+      contextLength?: number;
+      layerCount?: number;
+      attentionHeads?: number;
+      keyValueHeads?: number;
+      embeddingLength?: number;
     };
   }
 
@@ -155,6 +165,12 @@ declare global {
     token: string;
   }
 
+  interface StreamActivityEvent {
+    requestId: string;
+    type: "thinking";
+    detail?: string;
+  }
+
   interface StreamCompleteEvent {
     requestId: string;
   }
@@ -172,6 +188,7 @@ declare global {
     logicalCores: number;
     physicalCores: number | null;
     currentSpeedMHz: number;
+    usagePercent: number | null;
   }
 
   interface HardwareMemoryInfo {
@@ -203,10 +220,52 @@ declare global {
     warnings: string[];
   }
 
+  interface ModelResourceEstimate {
+    providerId: string;
+    modelId: string;
+    generatedAt: string;
+    compatibility: "comfortable" | "limited" | "insufficient" | "unknown";
+    confidence: "high" | "medium" | "low";
+    assumptions: string[];
+    warnings: string[];
+    model: {
+      parameterCount: number | null;
+      quantization: string | null;
+      contextLength: number;
+      weightMemoryBytes: number | null;
+    };
+    memory: {
+      estimatedWeightsBytes: number | null;
+      estimatedKvCacheBytes: number | null;
+      estimatedRuntimeOverheadBytes: number;
+      estimatedTotalBytes: number | null;
+      availableSystemMemoryBytes: number;
+      requiredSystemMemoryBytes: number | null;
+      systemMemoryHeadroomBytes: number | null;
+      availableVramBytes: number | null;
+      requiredVramForFullOffloadBytes: number | null;
+      estimatedGpuOffloadPercent: number | null;
+    };
+    recommendation: {
+      mode: "gpu" | "hybrid" | "cpu" | "not-recommended" | "unknown";
+      suggestedContextLength: number;
+      message: string;
+    };
+  }
+
+  interface ModelResourceEstimateRequest {
+    providerId: string;
+    modelId: string;
+    metadata?: AIModel["metadata"];
+  }
+
   interface Window {
     nexus: {
       hardware: {
         detect: () => Promise<HardwareSystemInfo>;
+        estimateModel: (
+          request: ModelResourceEstimateRequest,
+        ) => Promise<ModelResourceEstimate>;
       };
 
       getAppVersion: () => Promise<string>;
@@ -271,6 +330,10 @@ declare global {
 
         onStreamToken: (
           callback: (event: StreamTokenEvent) => void,
+        ) => () => void;
+
+        onStreamActivity: (
+          callback: (event: StreamActivityEvent) => void,
         ) => () => void;
 
         onStreamComplete: (

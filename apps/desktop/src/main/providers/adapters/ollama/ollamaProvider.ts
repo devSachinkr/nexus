@@ -92,11 +92,32 @@ export class OllamaProvider implements AIProvider {
             ...(details?.parameterSize
               ? { parameterSize: details.parameterSize }
               : {}),
+            ...(details?.parameterCount !== undefined
+              ? { parameterCount: details.parameterCount }
+              : {}),
             ...(details?.quantization
               ? { quantization: details.quantization }
               : {}),
+            ...(details?.fileType
+              ? { fileType: details.fileType }
+              : {}),
             ...(details?.contextLength !== undefined
               ? { contextLength: details.contextLength }
+              : {}),
+                          ...(details?.layerCount !== undefined
+              ? { layerCount: details.layerCount }
+              : {}),
+
+            ...(details?.attentionHeads !== undefined
+              ? { attentionHeads: details.attentionHeads }
+              : {}),
+
+            ...(details?.keyValueHeads !== undefined
+              ? { keyValueHeads: details.keyValueHeads }
+              : {}),
+
+            ...(details?.embeddingLength !== undefined
+              ? { embeddingLength: details.embeddingLength }
               : {}),
           },
         };
@@ -146,6 +167,7 @@ async deleteModel(
     request: ChatCompletionRequest,
     signal: AbortSignal,
     onToken: (token: string) => void,
+    onActivity?: (activity: { type: "thinking"; detail?: string }) => void,
   ): Promise<void> {
     this.ensureInitialized();
 
@@ -169,6 +191,7 @@ async deleteModel(
       },
       signal,
       onToken,
+      onActivity,
     );
   }
 

@@ -2748,6 +2748,22 @@ body,
   line-height: 1.5;
 }
 
+.nexus-chat-container__retry {
+  margin-left: 12px;
+  padding: 5px 11px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.nexus-chat-container__retry:hover {
+  background: #ef444418;
+}
+
 .nexus-chat-container__disclaimer {
   margin: 9px auto 0;
   color: var(--text-muted);
