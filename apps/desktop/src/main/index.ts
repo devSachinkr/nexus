@@ -12,6 +12,7 @@ import type {
   ModelPullCancellationRequest,
   ModelPullRequest,
   ModelReference,
+  ProviderImageAttachment,
 } from "./providers/core/types";
 import {
   registerProviderCapabilities,
@@ -23,7 +24,10 @@ import { initializeDatabase, closeDatabase } from "./database/database";
 
 import { checkOllamaConnection, getOllamaModels } from "./services/ollama";
 import { detectHardware } from "./services/hardware/hardwareDetection";
-import { estimateModelResources, type ResourceModelInput } from "./services/hardware/resourceEstimator";
+import {
+  estimateModelResources,
+  type ResourceModelInput,
+} from "./services/hardware/resourceEstimator";
 
 import {
   saveMessage,
@@ -48,10 +52,13 @@ interface ChatStreamRequest {
   requestId: string;
   model: string;
   providerId?: string;
+
   messages: {
     role: "user" | "assistant";
     content: string;
+    attachments?: ProviderImageAttachment[];
   }[];
+
   workspaceId?: WorkspaceId;
 }
 
@@ -150,9 +157,7 @@ function isModelPullCancellationRequest(
   );
 }
 
-function isModelDeleteRequest(
-  input: unknown,
-): input is ModelDeleteRequest {
+function isModelDeleteRequest(input: unknown): input is ModelDeleteRequest {
   return isRecord(input) && isModelReference(input.model);
 }
 function isWorkspaceId(value: unknown): value is WorkspaceId {
@@ -179,7 +184,105 @@ function isChatMessageInput(input: unknown): input is CreateChatMessageInput {
         input.providerId.length <= 128))
   );
 }
+const MAX_IMAGE_COUNT = 4;
+const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
+const MAX_TOTAL_IMAGE_SIZE = 20 * 1024 * 1024;
 
+const ALLOWED_IMAGE_TYPES = [
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+] as const;
+
+function isProviderImageAttachment(
+  input: unknown,
+): input is ProviderImageAttachment {
+  if (!isRecord(input)) {
+    return false;
+  }
+
+  if (
+    input.type !== "image" ||
+    typeof input.mimeType !== "string" ||
+    !ALLOWED_IMAGE_TYPES.includes(
+      input.mimeType as (typeof ALLOWED_IMAGE_TYPES)[number],
+    ) ||
+    typeof input.data !== "string" ||
+    input.data.length === 0
+  ) {
+    return false;
+  }
+
+  if (
+    input.fileName !== undefined &&
+    (typeof input.fileName !== "string" || input.fileName.length > 255)
+  ) {
+    return false;
+  }
+
+  if (
+    input.altText !== undefined &&
+    (typeof input.altText !== "string" || input.altText.length > 1000)
+  ) {
+    return false;
+  }
+
+  // Reject malformed Base64.
+  if (
+    input.data.length % 4 !== 0 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      input.data,
+    )
+  ) {
+    return false;
+  }
+
+  const buffer = Buffer.from(input.data, "base64");
+
+  if (
+    buffer.length === 0 ||
+    buffer.length > MAX_IMAGE_SIZE ||
+    buffer.toString("base64") !== input.data
+  ) {
+    return false;
+  }
+
+  // Verify the actual image file signature.
+  switch (input.mimeType) {
+    case "image/jpeg":
+      return (
+        buffer.length >= 3 &&
+        buffer[0] === 0xff &&
+        buffer[1] === 0xd8 &&
+        buffer[2] === 0xff
+      );
+
+    case "image/png":
+      return (
+        buffer.length >= 8 &&
+        buffer
+          .subarray(0, 8)
+          .equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+      );
+
+    case "image/webp":
+      return (
+        buffer.length >= 12 &&
+        buffer.toString("ascii", 0, 4) === "RIFF" &&
+        buffer.toString("ascii", 8, 12) === "WEBP"
+      );
+
+    case "image/gif":
+      return (
+        buffer.length >= 6 &&
+        ["GIF87a", "GIF89a"].includes(buffer.toString("ascii", 0, 6))
+      );
+
+    default:
+      return false;
+  }
+}
 function isChatStreamRequest(request: unknown): request is ChatStreamRequest {
   if (!isRecord(request)) {
     return false;
@@ -215,16 +318,54 @@ function isChatStreamRequest(request: unknown): request is ChatStreamRequest {
     return false;
   }
 
-  return request.messages.every(
-    (message: unknown) =>
-      isRecord(message) &&
-      (message.role === "user" || message.role === "assistant") &&
-      typeof message.content === "string" &&
-      message.content.length > 0 &&
-      message.content.length <= 1_000_000,
-  );
-}
+  let totalImageSize = 0;
 
+  for (const message of request.messages) {
+    if (
+      !isRecord(message) ||
+      (message.role !== "user" && message.role !== "assistant") ||
+      typeof message.content !== "string" ||
+      message.content.length > 1_000_000 ||
+      (message.attachments !== undefined && !Array.isArray(message.attachments))
+    ) {
+      return false;
+    }
+
+    const attachments: unknown[] = Array.isArray(message.attachments)
+      ? message.attachments
+      : [];
+
+    if (attachments.length > MAX_IMAGE_COUNT) {
+      return false;
+    }
+
+    // Only user messages may contain image attachments.
+    if (message.role === "assistant" && attachments.length > 0) {
+      return false;
+    }
+
+    for (const attachment of attachments) {
+      if (!isProviderImageAttachment(attachment)) {
+        return false;
+      }
+
+      const imageBuffer = Buffer.from(attachment.data, "base64");
+
+      totalImageSize += imageBuffer.length;
+
+      if (totalImageSize > MAX_TOTAL_IMAGE_SIZE) {
+        return false;
+      }
+    }
+
+    // An empty text message is valid only when it contains images.
+    if (message.content.trim().length === 0 && attachments.length === 0) {
+      return false;
+    }
+  }
+
+  return true;
+}
 function createWindow(): void {
   mainWindow = new BrowserWindow({
     width: 1440,
@@ -252,11 +393,11 @@ function createWindow(): void {
     void mainWindow.loadFile(join(__dirname, "../renderer/index.html"));
   }
   // Open DevTools automatically in development mode only.
-if (process.env.ELECTRON_RENDERER_URL) {
-  windowContents.openDevTools({
-    mode: "detach",
-  });
-}
+  if (process.env.ELECTRON_RENDERER_URL) {
+    windowContents.openDevTools({
+      mode: "detach",
+    });
+  }
 
   mainWindow.on("closed", () => {
     mainWindow = null;
@@ -292,17 +433,28 @@ ipcMain.handle("hardware:estimate-model", async (event, request: unknown) => {
   const metadata = candidate.metadata;
 
   if (
-    typeof providerId !== "string" || !providerId.trim() || providerId.length > 128 ||
-    typeof modelId !== "string" || !modelId.trim() || modelId.length > 512 ||
+    typeof providerId !== "string" ||
+    !providerId.trim() ||
+    providerId.length > 128 ||
+    typeof modelId !== "string" ||
+    !modelId.trim() ||
+    modelId.length > 512 ||
     (metadata !== undefined &&
-      (typeof metadata !== "object" || metadata === null || Array.isArray(metadata)))
+      (typeof metadata !== "object" ||
+        metadata === null ||
+        Array.isArray(metadata)))
   ) {
     throw new Error("Invalid model resource estimate request.");
   }
 
   const allowedNumeric = [
-    "sizeBytes", "parameterCount", "contextLength", "layerCount",
-    "attentionHeads", "keyValueHeads", "embeddingLength",
+    "sizeBytes",
+    "parameterCount",
+    "contextLength",
+    "layerCount",
+    "attentionHeads",
+    "keyValueHeads",
+    "embeddingLength",
   ];
   const safeMetadata: ResourceModelInput["metadata"] = {};
   if (metadata && typeof metadata === "object") {
@@ -310,10 +462,15 @@ ipcMain.handle("hardware:estimate-model", async (event, request: unknown) => {
     for (const key of allowedNumeric) {
       const value = raw[key];
       if (value !== undefined) {
-        if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+        if (
+          typeof value !== "number" ||
+          !Number.isFinite(value) ||
+          value <= 0
+        ) {
           throw new Error(`Invalid model metadata: ${key}.`);
         }
-        safeMetadata[key as keyof NonNullable<ResourceModelInput["metadata"]>] = value as never;
+        safeMetadata[key as keyof NonNullable<ResourceModelInput["metadata"]>] =
+          value as never;
       }
     }
     for (const key of ["quantization", "parameterSize"] as const) {
@@ -328,12 +485,15 @@ ipcMain.handle("hardware:estimate-model", async (event, request: unknown) => {
   }
 
   const hardware = await detectHardware();
-  return estimateModelResources({
-    providerId,
-    modelId,
-    metadata: safeMetadata,
-    requestedContextLength: 4096,
-  }, hardware);
+  return estimateModelResources(
+    {
+      providerId,
+      modelId,
+      metadata: safeMetadata,
+      requestedContextLength: 4096,
+    },
+    hardware,
+  );
 });
 
 // Generic provider IPC.
@@ -386,54 +546,45 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle(
-  "providers:pull-model",
-  async (event, request: unknown) => {
-    validateRenderer(event);
+ipcMain.handle("providers:pull-model", async (event, request: unknown) => {
+  validateRenderer(event);
 
-    if (!isModelPullRequest(request)) {
-      throw new Error("Invalid model pull request.");
+  if (!isModelPullRequest(request)) {
+    throw new Error("Invalid model pull request.");
+  }
+
+  await providerManager.pullModel(request, (progress) => {
+    if (!event.sender.isDestroyed()) {
+      event.sender.send("providers:pull-progress", progress);
     }
+  });
 
-    await providerManager.pullModel(request, (progress) => {
-      if (!event.sender.isDestroyed()) {
-        event.sender.send("providers:pull-progress", progress);
-      }
-    });
+  return { success: true };
+});
 
-    return { success: true };
-  },
-);
+ipcMain.handle("providers:cancel-pull", (event, request: unknown) => {
+  validateRenderer(event);
 
-ipcMain.handle(
-  "providers:cancel-pull",
-  (event, request: unknown) => {
-    validateRenderer(event);
+  if (!isModelPullCancellationRequest(request)) {
+    throw new Error("Invalid model pull cancellation request.");
+  }
 
-    if (!isModelPullCancellationRequest(request)) {
-      throw new Error("Invalid model pull cancellation request.");
-    }
+  return {
+    success: providerManager.cancelPull(request),
+  };
+});
 
-    return {
-      success: providerManager.cancelPull(request),
-    };
-  },
-);
+ipcMain.handle("providers:delete-model", async (event, request: unknown) => {
+  validateRenderer(event);
 
-ipcMain.handle(
-  "providers:delete-model",
-  async (event, request: unknown) => {
-    validateRenderer(event);
+  if (!isModelDeleteRequest(request)) {
+    throw new Error("Invalid model deletion request.");
+  }
 
-    if (!isModelDeleteRequest(request)) {
-      throw new Error("Invalid model deletion request.");
-    }
+  await providerManager.deleteModel(request);
 
-    await providerManager.deleteModel(request);
-
-    return { success: true };
-  },
-);
+  return { success: true };
+});
 // Legacy Ollama IPC retained for backward compatibility.
 ipcMain.handle("ollama:check-connection", async (event) => {
   validateRenderer(event);

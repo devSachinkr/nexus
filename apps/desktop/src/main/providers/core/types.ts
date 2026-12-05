@@ -10,9 +10,32 @@ export interface ModelReference {
 
 export type ChatMessageRole = "system" | "user" | "assistant";
 
+/**
+ * A normalized image attachment for multimodal provider requests.
+ *
+ * `data` contains the raw base64 payload only (without a data-URL prefix).
+ * The provider adapter converts it into the wire format required by the
+ * selected local runtime or cloud API.
+ */
+export interface ProviderImageAttachment {
+  type: "image";
+  mimeType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  data: string;
+  fileName?: string;
+  altText?: string;
+}
+
+/**
+ * Provider-independent chat message contract.
+ *
+ * `content` remains a string for backward compatibility with existing
+ * text-only providers and persisted conversations. Images are represented
+ * separately so adapters can translate them into provider-specific payloads.
+ */
 export interface ProviderChatMessage {
   role: ChatMessageRole;
   content: string;
+  attachments?: ProviderImageAttachment[];
 }
 
 export interface ChatGenerationOptions {

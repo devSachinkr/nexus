@@ -1,4 +1,4 @@
-
+import type { ProviderImageAttachment } from "../../../main/providers/core/types";
 export type ChatRole = "user" | "assistant";
 
 export interface ChatMessage {
@@ -9,6 +9,7 @@ export interface ChatMessage {
   createdAt: number;
   model?: string;
   providerId?: string;
+  attachments?: ProviderImageAttachment[];
 }
 
 export interface CreateChatMessageInput {
@@ -17,6 +18,7 @@ export interface CreateChatMessageInput {
   content: string;
   model?: string;
   providerId?: string;
+  attachments?: ProviderImageAttachment[];
 }
 
 export interface ChatHistoryResult {

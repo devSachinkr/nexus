@@ -2,7 +2,10 @@
 import type { WebContents } from "electron";
 
 import type { ProviderManager } from "../../providers/core/providerManager";
-import type { ChatCompletionRequest } from "../../providers/core/types";
+import type {
+  ChatCompletionRequest,
+  ProviderImageAttachment,
+} from "../../providers/core/types";
 
 import { composePrompt } from "../ai/prompts/promptComposer";
 import type { WorkspaceId } from "../ai/prompts/types";
@@ -11,10 +14,13 @@ interface ChatStreamRequest {
   requestId: string;
   model: string;
   providerId?: string;
+
   messages: {
     role: "user" | "assistant";
     content: string;
+    attachments?: ProviderImageAttachment[];
   }[];
+
   workspaceId?: WorkspaceId;
 }
 
@@ -75,9 +81,13 @@ export function startChatStream(
     .reverse()
     .find((message) => message.role === "user");
 
-  if (!lastUserMessage?.content.trim()) {
-    throw new Error("A valid user message is required.");
-  }
+  if (
+  !lastUserMessage ||
+  (!lastUserMessage.content.trim() &&
+    !lastUserMessage.attachments?.length)
+) {
+  throw new Error("A valid user message is required.");
+}
 
   const workspaceId = request.workspaceId ?? "general-ai";
 

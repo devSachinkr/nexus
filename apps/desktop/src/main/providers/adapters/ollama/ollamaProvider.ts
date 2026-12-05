@@ -1,4 +1,3 @@
-
 import type { AIProvider } from "../../core/interfaces";
 
 import type {
@@ -14,6 +13,7 @@ import type {
 } from "../../core/types";
 
 import { OllamaClient } from "./ollamaClient";
+import { validateImageAttachments } from "../../../services/vision/imageValidation";
 
 export class OllamaProvider implements AIProvider {
   readonly id = "ollama";
@@ -56,33 +56,27 @@ export class OllamaProvider implements AIProvider {
           providerId: this.id,
           modelId: model.name,
           displayName: model.name,
-
           capabilities: {
             text: "supported",
             streaming: "supported",
-
             vision:
               details?.capabilities === undefined
                 ? "unknown"
                 : details.capabilities.includes("vision")
                   ? "supported"
                   : "unsupported",
-
             toolCalling:
               details?.capabilities === undefined
                 ? "unknown"
                 : details.capabilities.includes("tools")
                   ? "supported"
                   : "unsupported",
-
             structuredOutput: "unknown",
           },
-
           metadata: {
             sizeBytes: model.size,
             digest: model.digest,
             modifiedAt: model.modified_at,
-
             ...(details?.family ? { family: details.family } : {}),
             ...(details?.families ? { families: details.families } : {}),
             ...(details?.architecture
@@ -98,24 +92,21 @@ export class OllamaProvider implements AIProvider {
             ...(details?.quantization
               ? { quantization: details.quantization }
               : {}),
-            ...(details?.fileType
+            ...(details?.fileType !== undefined
               ? { fileType: details.fileType }
               : {}),
             ...(details?.contextLength !== undefined
               ? { contextLength: details.contextLength }
               : {}),
-                          ...(details?.layerCount !== undefined
+            ...(details?.layerCount !== undefined
               ? { layerCount: details.layerCount }
               : {}),
-
             ...(details?.attentionHeads !== undefined
               ? { attentionHeads: details.attentionHeads }
               : {}),
-
             ...(details?.keyValueHeads !== undefined
               ? { keyValueHeads: details.keyValueHeads }
               : {}),
-
             ...(details?.embeddingLength !== undefined
               ? { embeddingLength: details.embeddingLength }
               : {}),
@@ -124,13 +115,14 @@ export class OllamaProvider implements AIProvider {
       }),
     );
   }
-getModelLifecycleCapabilities(): ModelLifecycleCapabilities {
-  return {
-    pull: "supported",
-    cancelPull: "supported",
-    delete: "supported",
-  };
-}
+
+  getModelLifecycleCapabilities(): ModelLifecycleCapabilities {
+    return {
+      pull: "supported",
+      cancelPull: "supported",
+      delete: "supported",
+    };
+  }
 
   async pullModel(
     request: ModelPullRequest,
@@ -151,17 +143,15 @@ getModelLifecycleCapabilities(): ModelLifecycleCapabilities {
     );
   }
 
-async deleteModel(
-  request: ModelDeleteRequest,
-): Promise<void> {
-  this.ensureInitialized();
+  async deleteModel(request: ModelDeleteRequest): Promise<void> {
+    this.ensureInitialized();
 
-  if (request.model.providerId !== this.id) {
-    throw new Error("Model provider does not match Ollama.");
+    if (request.model.providerId !== this.id) {
+      throw new Error("Model provider does not match Ollama.");
+    }
+
+    await this.client.deleteModel(request.model.modelId);
   }
-
-  await this.client.deleteModel(request.model.modelId);
-}
 
   async streamChat(
     request: ChatCompletionRequest,
@@ -175,10 +165,56 @@ async deleteModel(
       throw new Error("Chat request provider does not match Ollama.");
     }
 
+    const hasImageAttachments = request.messages.some(
+      (message) => (message.attachments?.length ?? 0) > 0,
+    );
+
+    if (hasImageAttachments) {
+      const details = await this.client.getModelDetails(request.model.modelId);
+
+      if (details?.capabilities === undefined) {
+        throw new Error(
+          `Unable to verify vision capability for Ollama model "${request.model.modelId}". Image requests are blocked because model capabilities are unknown. Refresh model details or select a verified vision model.`,
+        );
+      }
+
+      if (!details.capabilities.includes("vision")) {
+        throw new Error(
+          `Ollama model "${request.model.modelId}" does not support vision. Select a vision-capable model to send images.`,
+        );
+      }
+    }
+
+    const messages = request.messages.map((message) => {
+      if (message.attachments?.length) {
+        if (message.role !== "user") {
+          throw new Error("Image attachments are only supported on user messages.");
+        }
+
+        validateImageAttachments(message.attachments);
+      }
+
+      return {
+        role: message.role,
+        content: message.content,
+        ...(message.attachments?.length
+          ? {
+              images: message.attachments.map((attachment) => {
+                if (attachment.type !== "image") {
+                  throw new Error("Unsupported attachment type for Ollama.");
+                }
+
+                return attachment.data;
+              }),
+            }
+          : {}),
+      };
+    });
+
     await this.client.streamChat(
       {
         model: request.model.modelId,
-        messages: request.messages,
+        messages,
         options: request.options
           ? {
               temperature: request.options.temperature,

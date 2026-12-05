@@ -6,15 +6,28 @@ type WorkspaceId =
   | "app-builder"
   | "design-studio"
   | "presentations";
-
+interface ProviderImageAttachment {
+  type: "image";
+  mimeType:
+    | "image/jpeg"
+    | "image/png"
+    | "image/webp"
+    | "image/gif";
+  data: string;
+  fileName?: string;
+  altText?: string;
+}
 interface ChatStreamRequest {
   requestId: string;
   model: string;
   providerId?: string;
+
   messages: {
     role: "user" | "assistant";
     content: string;
+    attachments?: ProviderImageAttachment[];
   }[];
+
   workspaceId?: WorkspaceId;
 }
 

@@ -149,17 +149,29 @@ declare global {
     model?: string;
   }
 
-  interface ChatStreamRequest {
-    requestId: string;
-    model: string;
-    providerId?: string;
-    messages: {
-      role: "user" | "assistant";
-      content: string;
-    }[];
-    workspaceId?: WorkspaceId;
-  }
+  interface ProviderImageAttachment {
+  type: "image";
+  mimeType:
+    | "image/jpeg"
+    | "image/png"
+    | "image/webp"
+    | "image/gif";
+  data: string;
+  fileName?: string;
+  altText?: string;
+}
 
+  interface ChatStreamRequest {
+  requestId: string;
+  model: string;
+  providerId?: string;
+  messages: {
+    role: "user" | "assistant";
+    content: string;
+    attachments?: ProviderImageAttachment[];
+  }[];
+  workspaceId?: WorkspaceId;
+}
   interface StreamTokenEvent {
     requestId: string;
     token: string;

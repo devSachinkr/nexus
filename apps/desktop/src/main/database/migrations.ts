@@ -1,7 +1,7 @@
 
 import type Database from "better-sqlite3";
 
-const CURRENT_SCHEMA_VERSION = 2;
+const CURRENT_SCHEMA_VERSION = 3;
 
 type Migration = (database: Database.Database) => void;
 
@@ -26,6 +26,12 @@ const migrations: Record<number, Migration> = {
     database.exec(`
       ALTER TABLE chat_messages
       ADD COLUMN provider_id TEXT;
+    `);
+  },
+    3: (database) => {
+    database.exec(`
+      ALTER TABLE chat_messages
+      ADD COLUMN attachments TEXT;
     `);
   },
 };

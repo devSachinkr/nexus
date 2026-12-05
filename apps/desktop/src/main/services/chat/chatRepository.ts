@@ -1,6 +1,7 @@
 
 import { randomUUID } from "node:crypto";
 import { getDatabase } from "../../database/database";
+import type { ProviderImageAttachment } from "../../providers/core/types";
 
 export type ChatRole = "user" | "assistant";
 
@@ -12,6 +13,7 @@ export interface ChatMessage {
   createdAt: number;
   model?: string;
   providerId?: string;
+  attachments?: ProviderImageAttachment[];
 }
 
 export interface CreateChatMessageInput {
@@ -20,6 +22,7 @@ export interface CreateChatMessageInput {
   content: string;
   model?: string;
   providerId?: string;
+  attachments?: ProviderImageAttachment[];
 }
 
 function validateMessageInput(input: CreateChatMessageInput): void {
@@ -31,8 +34,25 @@ function validateMessageInput(input: CreateChatMessageInput): void {
     throw new Error("Invalid chat message role.");
   }
 
-  if (typeof input.content !== "string" || input.content.length === 0) {
-    throw new Error("Message content cannot be empty.");
+  if (typeof input.content !== "string") {
+    throw new Error("Invalid message content.");
+  }
+
+  if (
+    input.attachments !== undefined &&
+    !Array.isArray(input.attachments)
+  ) {
+    throw new Error("Invalid message attachments.");
+  }
+
+  const hasAttachments = (input.attachments?.length ?? 0) > 0;
+
+  if (!input.content.trim() && !hasAttachments) {
+    throw new Error("Message content or an attachment is required.");
+  }
+
+  if (input.role === "assistant" && hasAttachments) {
+    throw new Error("Assistant messages cannot contain image attachments.");
   }
 
   if (input.model !== undefined && typeof input.model !== "string") {
@@ -62,6 +82,9 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
     createdAt: Date.now(),
     ...(input.model ? { model: input.model } : {}),
     ...(input.providerId ? { providerId: input.providerId } : {}),
+    ...(input.attachments?.length
+      ? { attachments: input.attachments }
+      : {}),
   };
 
   const statement = database.prepare(`
@@ -72,7 +95,8 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
       content,
       created_at,
       model,
-      provider_id
+      provider_id,
+      attachments
     )
     VALUES (
       @id,
@@ -81,7 +105,8 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
       @content,
       @createdAt,
       @model,
-      @providerId
+      @providerId,
+      @attachments
     )
   `);
 
@@ -93,6 +118,9 @@ export function saveMessage(input: CreateChatMessageInput): ChatMessage {
     createdAt: message.createdAt,
     model: message.model ?? null,
     providerId: message.providerId ?? null,
+    attachments: message.attachments
+      ? JSON.stringify(message.attachments)
+      : null,
   });
 
   return message;
@@ -113,13 +141,37 @@ export function getMessagesBySession(sessionId: string): ChatMessage[] {
       content,
       created_at AS createdAt,
       model,
-      provider_id AS providerId
+      provider_id AS providerId,
+      attachments
     FROM chat_messages
     WHERE session_id = ?
     ORDER BY created_at ASC, id ASC
   `);
 
-  return statement.all(sessionId) as ChatMessage[];
+  const rows = statement.all(sessionId) as Array<
+    Omit<ChatMessage, "attachments"> & {
+      attachments: string | null;
+    }
+  >;
+
+  return rows.map(({ attachments, ...message }) => {
+    if (!attachments) {
+      return message;
+    }
+
+    try {
+      const parsed: unknown = JSON.parse(attachments);
+
+      return {
+        ...message,
+        ...(Array.isArray(parsed)
+          ? { attachments: parsed as ProviderImageAttachment[] }
+          : {}),
+      };
+    } catch {
+      return message;
+    }
+  });
 }
 
 export function deleteMessagesBySession(sessionId: string): number {

@@ -85,6 +85,7 @@ export interface OllamaChatRequest {
   messages: Array<{
     role: "system" | "user" | "assistant";
     content: string;
+    images?: string[];
   }>;
   options?: OllamaChatOptions;
 }
@@ -442,9 +443,17 @@ export class OllamaClient {
       const keyValueHeads = readArchitectureNumber("attention.head_count_kv");
       const embeddingLength = readArchitectureNumber("embedding_length");
 
+      const capabilities = Array.isArray(response.capabilities)
+        ? response.capabilities.filter(
+            (capability): capability is string =>
+              typeof capability === "string",
+          )
+        : undefined;
+
       return {
         family: details?.family,
         families: details?.families,
+        capabilities,
         architecture,
         format: details?.format,
         parameterSize: details?.parameter_size,
